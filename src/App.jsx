@@ -1,812 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './lib/supabase';
-
-// ==========================================
-// IKON SVG INLINE
-// ==========================================
-const Icon = ({ path, size = 20, className = '' }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    className={className}
-  >
-    {path}
-  </svg>
-);
-
-const Icons = {
-  Home: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-          <polyline points="9 22 9 12 15 12 15 22" />
-        </>
-      }
-    />
-  ),
-  Building: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <rect width="16" height="20" x="4" y="2" rx="2" ry="2" />
-          <path d="M9 22v-4h6v4" />
-          <path d="M8 6h.01" />
-          <path d="M16 6h.01" />
-          <path d="M12 6h.01" />
-          <path d="M12 10h.01" />
-          <path d="M12 14h.01" />
-          <path d="M16 10h.01" />
-          <path d="M16 14h.01" />
-          <path d="M8 10h.01" />
-          <path d="M8 14h.01" />
-        </>
-      }
-    />
-  ),
-  Wallet: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M21 12V7H5a2 2 0 0 1 0-4h14v4" />
-          <path d="M3 5v14a2 2 0 0 0 2 2h16v-5" />
-          <path d="M18 12a2 2 0 0 0 0 4h4v-4Z" />
-        </>
-      }
-    />
-  ),
-  User: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-          <circle cx="12" cy="7" r="4" />
-        </>
-      }
-    />
-  ),
-  Calendar: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <rect width="18" height="18" x="3" y="4" rx="2" ry="2" />
-          <line x1="16" x2="16" y1="2" y2="6" />
-          <line x1="8" x2="8" y1="2" y2="6" />
-          <line x1="3" x2="21" y1="10" y2="10" />
-        </>
-      }
-    />
-  ),
-  Receipt: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z" />
-          <path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8" />
-          <path d="M12 17.5v-11" />
-        </>
-      }
-    />
-  ),
-  Users: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-          <circle cx="9" cy="7" r="4" />
-          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
-        </>
-      }
-    />
-  ),
-  Plus: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M5 12h14" />
-          <path d="M12 5v14" />
-        </>
-      }
-    />
-  ),
-  X: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M18 6 6 18" />
-          <path d="m6 6 12 12" />
-        </>
-      }
-    />
-  ),
-  Eye: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z" />
-          <circle cx="12" cy="12" r="3" />
-        </>
-      }
-    />
-  ),
-  EyeOff: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
-          <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
-          <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
-          <line x1="2" x2="22" y1="2" y2="22" />
-        </>
-      }
-    />
-  ),
-  Edit: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-          <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-        </>
-      }
-    />
-  ),
-  Trash2: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M3 6h18" />
-          <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" />
-          <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-          <line x1="10" x2="10" y1="11" y2="17" />
-          <line x1="14" x2="14" y1="11" y2="17" />
-        </>
-      }
-    />
-  ),
-  RefreshCw: (p) => (
-    <Icon
-      {...p}
-      path={
-        <>
-          <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
-          <path d="M21 3v5h-5" />
-          <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
-          <path d="M8 16H3v5" />
-        </>
-      }
-    />
-  ),
-  ChevronDown: (p) => <Icon {...p} path={<polyline points="6 9 12 15 18 9" />} />,
-  ChevronLeft: (p) => <Icon {...p} path={<polyline points="15 18 9 12 15 6" />} />,
-  ChevronRight: (p) => <Icon {...p} path={<polyline points="9 18 15 12 9 6" />} />,
-};
-
-const formatRupiah = (n) =>
-  new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 0,
-  }).format(Number(n) || 0);
-
-const formatDate = (d) => {
-  if (!d) return '-';
-  try {
-    return new Intl.DateTimeFormat('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    }).format(new Date(d));
-  } catch {
-    return d;
-  }
-};
-
-const formatDateTimeId = (d) => {
-  if (!d) return '-';
-  try {
-    return new Intl.DateTimeFormat('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(d));
-  } catch {
-    return d;
-  }
-};
-
-const toIsoDate = (dateObj) => {
-  const y = dateObj.getFullYear();
-  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
-  const d = String(dateObj.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-};
-
-const diffNights = (startIso, endIso) => {
-  if (!startIso || !endIso) return 0;
-  const a = new Date(`${startIso}T00:00:00`);
-  const b = new Date(`${endIso}T00:00:00`);
-  const ms = b - a;
-  return ms > 0 ? Math.round(ms / 86400000) : 0;
-};
-
-const formatShortDateId = (iso) => {
-  if (!iso) return '-';
-  try {
-    return new Intl.DateTimeFormat('id-ID', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    }).format(new Date(`${iso}T00:00:00`));
-  } catch {
-    return iso;
-  }
-};
-
-const getYearMonthKey = (rawDate) => {
-  if (!rawDate) return null;
-  const dt = new Date(rawDate);
-  if (Number.isNaN(dt.getTime())) return null;
-  const year = dt.getFullYear();
-  const month = String(dt.getMonth() + 1).padStart(2, '0');
-  return { year: String(year), monthKey: `${year}-${month}` };
-};
-
-const isOlderThanOneMonth = (entry) => {
-  const raw = entry.entry_date || entry.created_at;
-  if (!raw) return true;
-  const base = new Date(raw);
-  if (Number.isNaN(base.getTime())) return true;
-  const cutoff = new Date();
-  cutoff.setMonth(cutoff.getMonth() - 1);
-  return base < cutoff;
-};
-
-const getEditedLabel = (entry) => {
-  if (!entry.updated_at || !entry.created_at) return null;
-  const createdTs = new Date(entry.created_at).getTime();
-  const updatedTs = new Date(entry.updated_at).getTime();
-  if (Number.isNaN(createdTs) || Number.isNaN(updatedTs)) return null;
-  if (Math.abs(updatedTs - createdTs) < 1000 && !entry.updated_by) return null;
-  return `Diedit ${formatDateTimeId(entry.updated_at)}`;
-};
-
-const getBookingBarStyle = (status) => {
-  if (status === 'checked_in') {
-    return {
-      bar: 'bg-slate-900 text-white border border-slate-900',
-      badge: 'bg-emerald-400 text-slate-950',
-    };
-  }
-  return {
-    bar: 'bg-amber-500 text-slate-950 border border-amber-600/30',
-    badge: 'bg-slate-950/15 text-slate-950',
-  };
-};
-
-const buildCalendarMonthMeta = (monthOffset) => {
-  const base = new Date();
-  const dt = new Date(base.getFullYear(), base.getMonth() + monthOffset, 1);
-  const year = dt.getFullYear();
-  const month = dt.getMonth();
-  const firstDay = dt.getDay();
-  const daysInMonth = new Date(year, month + 1, 0).getDate();
-  const monthStartIso = toIsoDate(new Date(year, month, 1));
-  const monthEndIso = toIsoDate(new Date(year, month + 1, 1));
-  const label = new Intl.DateTimeFormat('id-ID', {
-    month: 'long',
-    year: 'numeric',
-  }).format(dt);
-
-  const cells = [];
-  for (let i = 0; i < firstDay; i++) {
-    cells.push({ type: 'empty', key: `e-${year}-${month}-${i}` });
-  }
-  for (let day = 1; day <= daysInMonth; day++) {
-    const iso = toIsoDate(new Date(year, month, day));
-    cells.push({ type: 'day', day, iso, key: iso });
-  }
-  while (cells.length % 7 !== 0) {
-    cells.push({ type: 'empty', key: `t-${year}-${month}-${cells.length}` });
-  }
-
-  const weeks = [];
-  for (let i = 0; i < cells.length; i += 7) {
-    weeks.push(cells.slice(i, i + 7));
-  }
-
-  return { year, month, firstDay, daysInMonth, monthStartIso, monthEndIso, label, weeks };
-};
-
-const computeWeekLayouts = (weeks, filteredCalendarBookings) =>
-  weeks.map((week, wIdx) => {
-    const dayCells = week.filter((c) => c.type === 'day');
-    if (dayCells.length === 0) {
-      return { week, segments: [], overflowCounts: [0, 0, 0, 0, 0, 0, 0] };
-    }
-
-    const weekStartIso = dayCells[0].iso;
-    const lastDayDt = new Date(`${dayCells[dayCells.length - 1].iso}T00:00:00`);
-    lastDayDt.setDate(lastDayDt.getDate() + 1);
-    const weekEndExclusiveIso = toIsoDate(lastDayDt);
-
-    const overlapping = filteredCalendarBookings
-      .filter((b) => b.check_in < weekEndExclusiveIso && b.check_out >= weekStartIso)
-      .sort((a, b) => String(a.check_in).localeCompare(String(b.check_in)));
-
-    const lanes = [];
-    const segments = [];
-    const overflowCounts = [0, 0, 0, 0, 0, 0, 0];
-
-    overlapping.forEach((b) => {
-      let firstDayCol = -1;
-      let lastDayCol = -1;
-      let hasCheckInInWeek = false;
-      let hasCheckOutInWeek = false;
-
-      for (let c = 0; c < 7; c++) {
-        const cell = week[c];
-        if (cell.type !== 'day') continue;
-        if (cell.iso >= b.check_in && cell.iso <= b.check_out) {
-          if (firstDayCol === -1) firstDayCol = c;
-          lastDayCol = c;
-        }
-        if (cell.iso === b.check_in) hasCheckInInWeek = true;
-        if (cell.iso === b.check_out) hasCheckOutInWeek = true;
-      }
-      if (firstDayCol === -1 || lastDayCol === -1) return;
-
-      const startFrac = hasCheckInInWeek ? firstDayCol + 0.5 : firstDayCol;
-      const endFrac = hasCheckOutInWeek ? lastDayCol + 0.5 : lastDayCol + 1;
-      const spanFrac = endFrac - startFrac;
-      if (spanFrac <= 0.1) return;
-
-      const laneEndCol = Math.ceil(endFrac);
-      let lane = lanes.findIndex((prevEnd) => prevEnd <= firstDayCol);
-      if (lane === -1) {
-        lane = lanes.length;
-        lanes.push(laneEndCol);
-      } else {
-        lanes[lane] = Math.max(lanes[lane], laneEndCol);
-      }
-
-      if (lane < 2) {
-        segments.push({
-          booking: b,
-          startFrac,
-          spanFrac,
-          lane,
-          isActualCheckIn: hasCheckInInWeek,
-          isActualCheckOut: hasCheckOutInWeek,
-          isCheckoutOnlyPiece: !hasCheckInInWeek && hasCheckOutInWeek && spanFrac <= 0.6,
-          key: `${wIdx}-${b.id}`,
-        });
-      } else {
-        for (let c = firstDayCol; c <= lastDayCol; c++) {
-          overflowCounts[c] += 1;
-        }
-      }
-    });
-
-    return { week, segments, overflowCounts };
-  });
-
-function MonthGridPanel({
-  meta,
-  filteredCalendarBookings,
-  selectedCalendarDate,
-  onSelectDate,
-  canEditBookings,
-  onEditBooking,
-  onPrevMonth,
-  onNextMonth,
-}) {
-  const layouts = useMemo(
-    () => computeWeekLayouts(meta.weeks, filteredCalendarBookings),
-    [meta.weeks, filteredCalendarBookings]
-  );
-
-  return (
-    <div className="w-1/3 shrink-0 space-y-2.5">
-      <div className="flex items-center justify-between gap-2 px-0.5">
-        <button
-          type="button"
-          onClick={onPrevMonth}
-          className="p-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 shrink-0"
-          aria-label="Bulan sebelumnya"
-        >
-          <Icons.ChevronLeft size={17} />
-        </button>
-
-        <div className="min-w-0 text-center">
-          <h2 className="text-base font-bold text-slate-900 capitalize truncate">
-            {meta.label}
-          </h2>
-          <p className="text-[12px] text-slate-500">geser untuk melihat bulan lainnya</p>
-        </div>
-
-        <button
-          type="button"
-          onClick={onNextMonth}
-          className="p-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 shrink-0"
-          aria-label="Bulan berikutnya"
-        >
-          <Icons.ChevronRight size={17} />
-        </button>
-      </div>
-
-      <div className="grid grid-cols-7 text-center text-[11px] font-bold text-slate-400">
-        {['M', 'S', 'S', 'R', 'K', 'J', 'S'].map((d, i) => (
-          <div key={`${d}-${i}`}>{d}</div>
-        ))}
-      </div>
-
-      <div className="space-y-1">
-        {layouts.map(({ week, segments, overflowCounts }, wIdx) => {
-          const hasLanes = segments.length > 0;
-          const hasSecondLane = segments.some((s) => s.lane >= 1);
-          const barAreaHeight = hasSecondLane ? 54 : hasLanes ? 28 : 0;
-
-          return (
-            <div
-              key={`week-${meta.year}-${meta.month}-${wIdx}`}
-              className="relative rounded-xl border border-slate-100 bg-slate-50/40 overflow-hidden"
-            >
-              <div className="grid grid-cols-7">
-                {week.map((cell, cIdx) => {
-                  if (cell.type === 'empty') {
-                    return (
-                      <div
-                        key={cell.key}
-                        className="h-16 border-r last:border-r-0 border-slate-100/70"
-                      />
-                    );
-                  }
-                  const isSelected = selectedCalendarDate === cell.iso;
-                  const extraCount = overflowCounts[cIdx] || 0;
-                  const isCheckoutDay = filteredCalendarBookings.some(
-                    (b) => b.check_out === cell.iso
-                  );
-
-                  return (
-                    <button
-                      key={cell.key}
-                      type="button"
-                      onClick={() => onSelectDate(cell.iso)}
-                      className={`h-16 pt-1.5 px-1 flex flex-col items-center justify-between border-r last:border-r-0 border-slate-100/70 transition ${
-                        isSelected
-                          ? 'bg-amber-50/90 ring-1 ring-inset ring-slate-900/30'
-                          : 'hover:bg-slate-100/60'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1">
-                        <span
-                          className={`text-[12px] font-bold leading-none px-1.5 py-0.5 rounded-full ${
-                            isSelected ? 'bg-slate-900 text-white' : 'text-slate-700'
-                          }`}
-                        >
-                          {cell.day}
-                        </span>
-                        {isCheckoutDay && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-amber-500"
-                            title="Ada check-out"
-                          />
-                        )}
-                      </div>
-                      {extraCount > 0 && (
-                        <span className="text-[10px] font-bold text-slate-600 bg-slate-200/80 rounded-full px-1.5 leading-tight mb-0.5">
-                          +{extraCount}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {barAreaHeight > 0 && (
-                <div
-                  className="pointer-events-none relative -mt-7 mb-1 mx-0.5"
-                  style={{ height: barAreaHeight }}
-                >
-                  {segments.map((seg) => {
-                    const style = getBookingBarStyle(seg.booking.status);
-                    const initial = (seg.booking.guest_name || '?').trim().charAt(0).toUpperCase();
-                    const leftPct = (seg.startFrac / 7) * 100;
-                    const widthPct = (seg.spanFrac / 7) * 100;
-                    const topPx = seg.lane * 28;
-
-                    return (
-                      <button
-                        key={seg.key}
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (canEditBookings) {
-                            onEditBooking(seg.booking);
-                          } else {
-                            onSelectDate(seg.booking.check_in);
-                          }
-                        }}
-                        style={{
-                          left: `calc(${leftPct}% + 1px)`,
-                          width: `calc(${widthPct}% - 2px)`,
-                          top: `${topPx}px`,
-                        }}
-                        className={`pointer-events-auto absolute h-6 flex items-center gap-1 px-1.5 text-[11px] font-bold shadow-xs transition active:scale-[0.98] overflow-hidden ${
-                          style.bar
-                        } ${seg.isActualCheckIn ? 'rounded-l-full' : 'rounded-l-sm'} ${
-                          seg.isActualCheckOut ? 'rounded-r-full' : 'rounded-r-sm'
-                        }`}
-                        title={`${seg.booking.guest_name} (${formatDate(seg.booking.check_in)} → ${formatDate(seg.booking.check_out)})`}
-                      >
-                        <span
-                          className={`w-4 h-4 rounded-full text-[9px] font-extrabold flex items-center justify-center shrink-0 ${style.badge}`}
-                        >
-                          {initial}
-                        </span>
-                        {seg.isCheckoutOnlyPiece ? (
-                          <span className="text-[10px] leading-none opacity-85 shrink-0">↗</span>
-                        ) : (
-                          <span className="truncate">{seg.booking.guest_name}</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function AirbnbDateRangePicker({
-  open,
-  onClose,
-  checkIn,
-  checkOut,
-  onSave,
-  bookedRanges = [],
-  baseRate = 0,
-  isKost = false,
-}) {
-  const [draftIn, setDraftIn] = useState(checkIn || '');
-  const [draftOut, setDraftOut] = useState(checkOut || '');
-  const [rangeError, setRangeError] = useState('');
-
-  useEffect(() => {
-    if (open) {
-      setDraftIn(checkIn || '');
-      setDraftOut(checkOut || '');
-      setRangeError('');
-    }
-  }, [open, checkIn, checkOut]);
-
-  const months = useMemo(() => {
-    const start = new Date();
-    start.setDate(1);
-    return Array.from({ length: 12 }, (_, idx) => {
-      const dt = new Date(start.getFullYear(), start.getMonth() + idx, 1);
-      const year = dt.getFullYear();
-      const month = dt.getMonth();
-      const firstDay = dt.getDay();
-      const daysInMonth = new Date(year, month + 1, 0).getDate();
-      const label = new Intl.DateTimeFormat('id-ID', {
-        month: 'long',
-        year: 'numeric',
-      }).format(dt);
-      return { key: `${year}-${month}`, year, month, firstDay, daysInMonth, label };
-    });
-  }, []);
-
-  if (!open) return null;
-
-  const isDateBooked = (iso) =>
-    bookedRanges.some((b) => iso >= b.check_in && iso < b.check_out);
-
-  const hasOverlapInRange = (startIso, endIso) =>
-    bookedRanges.some((b) => b.check_in < endIso && b.check_out > startIso);
-
-  const handleDayClick = (iso) => {
-    setRangeError('');
-    if (!draftIn || (draftIn && draftOut)) {
-      if (isDateBooked(iso)) {
-        setRangeError('Tanggal tersebut sudah terisi reservasi lain.');
-        return;
-      }
-      setDraftIn(iso);
-      setDraftOut('');
-      return;
-    }
-
-    if (iso <= draftIn) {
-      if (isDateBooked(iso)) {
-        setRangeError('Tanggal tersebut sudah terisi reservasi lain.');
-        return;
-      }
-      setDraftIn(iso);
-      setDraftOut('');
-      return;
-    }
-
-    if (hasOverlapInRange(draftIn, iso)) {
-      setRangeError('Rentang melewati tanggal yang sudah terisi reservasi lain.');
-      return;
-    }
-    setDraftOut(iso);
-  };
-
-  const nights = diffNights(draftIn, draftOut);
-  const estTotal = !isKost && nights > 0 && baseRate > 0 ? nights * baseRate : 0;
-  const dayNames = ['M', 'S', 'S', 'R', 'K', 'J', 'S'];
-
-  return (
-    <div className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center">
-      <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden safe-bottom">
-        <div className="px-5 safe-top pb-3 border-b border-slate-100">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 -ml-2 rounded-full hover:bg-slate-100 text-slate-700"
-              aria-label="Tutup"
-            >
-              <Icons.X size={20} />
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDraftIn('');
-                setDraftOut('');
-                setRangeError('');
-              }}
-              className="text-sm font-semibold text-slate-700 underline underline-offset-2"
-            >
-              Hapus tanggal
-            </button>
-          </div>
-
-          <div className="mt-3">
-            <h3 className="text-2xl font-bold text-slate-900">
-              {nights > 0
-                ? `${nights} ${isKost ? 'hari' : 'malam'}`
-                : draftIn
-                  ? isKost
-                    ? 'Pilih tanggal selesai'
-                    : 'Pilih tanggal check-out'
-                  : isKost
-                    ? 'Pilih tanggal mulai'
-                    : 'Pilih tanggal check-in'}
-            </h3>
-            <p className="text-[13px] text-slate-500 mt-1">
-              {draftIn && draftOut
-                ? `${formatShortDateId(draftIn)} – ${formatShortDateId(draftOut)}`
-                : draftIn
-                  ? `Mulai: ${formatShortDateId(draftIn)}`
-                  : 'Ketuk tanggal masuk lalu tanggal keluar'}
-            </p>
-            {rangeError && (
-              <p className="text-[13px] font-medium text-rose-600 mt-1.5">{rangeError}</p>
-            )}
-          </div>
-
-          <div className="grid grid-cols-7 text-center text-xs font-bold text-slate-400 mt-4">
-            {dayNames.map((d, i) => (
-              <div key={`${d}-${i}`}>{d}</div>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
-          {months.map((m) => {
-            const cells = [];
-            for (let i = 0; i < m.firstDay; i++) {
-              cells.push(<div key={`empty-${m.key}-${i}`} />);
-            }
-            for (let day = 1; day <= m.daysInMonth; day++) {
-              const iso = toIsoDate(new Date(m.year, m.month, day));
-              const isStart = draftIn === iso;
-              const isEnd = draftOut === iso;
-              const inRange = draftIn && draftOut && iso > draftIn && iso < draftOut;
-              const booked = isDateBooked(iso);
-              const disabled = booked && !(draftIn && !draftOut && iso > draftIn);
-
-              cells.push(
-                <div
-                  key={iso}
-                  className={`relative flex items-center justify-center h-11 ${
-                    inRange
-                      ? 'bg-slate-100'
-                      : isStart && draftOut
-                        ? 'bg-gradient-to-r from-transparent from-50% to-slate-100 to-50%'
-                        : isEnd && draftIn
-                          ? 'bg-gradient-to-l from-transparent from-50% to-slate-100 to-50%'
-                          : ''
-                  }`}
-                >
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => handleDayClick(iso)}
-                    className={`w-11 h-11 rounded-full text-[15px] font-semibold flex items-center justify-center transition ${
-                      isStart || isEnd
-                        ? 'bg-slate-900 text-white shadow-sm'
-                        : disabled
-                          ? 'text-slate-300 line-through cursor-not-allowed'
-                          : 'text-slate-800 hover:bg-slate-200/70'
-                    }`}
-                  >
-                    {day}
-                  </button>
-                </div>
-              );
-            }
-
-            return (
-              <div key={m.key}>
-                <h4 className="text-base font-bold text-slate-900 mb-3 capitalize">{m.label}</h4>
-                <div className="grid grid-cols-7 gap-y-1">{cells}</div>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="px-5 py-4 border-t border-slate-100 bg-white flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            {estTotal > 0 ? (
-              <>
-                <div className="text-base font-bold text-slate-900">{formatRupiah(estTotal)}</div>
-                <div className="text-xs text-slate-500">Estimasi {nights} malam</div>
-              </>
-            ) : (
-              <div className="text-[13px] text-slate-500">
-                {nights > 0 ? `${nights} ${isKost ? 'hari' : 'malam'} dipilih` : 'Belum lengkap'}
-              </div>
-            )}
-          </div>
-          <button
-            type="button"
-            disabled={!draftIn || !draftOut}
-            onClick={() => {
-              onSave(draftIn, draftOut);
-              onClose();
-            }}
-            className="px-6 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[15px] font-bold disabled:opacity-40 shrink-0"
-          >
-            Simpan
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
+import { Icons } from './components/Icons';
+import {
+  buildCalendarMonthMeta,
+  diffNights,
+  formatDate,
+  formatRupiah,
+  getEditedLabel,
+  getYearMonthKey,
+  isOlderThanOneMonth,
+} from './lib/formatters';
+import MonthGridPanel from './components/schedule/MonthGridPanel';
+import AirbnbDateRangePicker from './components/schedule/AirbnbDateRangePicker';
+import QuickActionModal from './components/modals/QuickActionModal';
+import BookingEditModal from './components/modals/BookingEditModal';
+import LedgerEntryEditModal from './components/modals/LedgerEntryEditModal';
+import BudgetTab from './components/workspace/BudgetTab';
+import AccountProfilePage from './components/workspace/AccountProfilePage';
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -860,11 +70,13 @@ export default function App() {
   const [calendarUnitFilter, setCalendarUnitFilter] = useState('all');
   const [selectedCalendarDate, setSelectedCalendarDate] = useState('');
   const [editingBooking, setEditingBooking] = useState(null);
-  const [editGuestName, setEditGuestName] = useState('');
-  const [editGuestPhone, setEditGuestPhone] = useState('');
-  const [editCheckIn, setEditCheckIn] = useState('');
-  const [editCheckOut, setEditCheckOut] = useState('');
-  const [editBookingStatus, setEditBookingStatus] = useState('confirmed');
+  const [editBookingForm, setEditBookingForm] = useState({
+    guestName: '',
+    guestPhone: '',
+    checkIn: '',
+    checkOut: '',
+    status: 'confirmed',
+  });
   const [savingBooking, setSavingBooking] = useState(false);
 
   // Data
@@ -881,10 +93,12 @@ export default function App() {
 
   // Edit transaksi ledger
   const [editingEntry, setEditingEntry] = useState(null);
-  const [editEntryAmount, setEditEntryAmount] = useState('');
-  const [editEntryCategory, setEditEntryCategory] = useState('lainnya');
-  const [editEntryDate, setEditEntryDate] = useState('');
-  const [editEntryNotes, setEditEntryNotes] = useState('');
+  const [editEntryForm, setEditEntryForm] = useState({
+    amount: '',
+    category: 'lainnya',
+    date: '',
+    notes: '',
+  });
   const [savingEntry, setSavingEntry] = useState(false);
 
   // Forms: Properti baru & edit
@@ -903,39 +117,49 @@ export default function App() {
   const [editUnitBillingDay, setEditUnitBillingDay] = useState('1');
 
   // Forms: Reservasi / Penghuni
-  const [bookingUnitId, setBookingUnitId] = useState('');
-  const [guestName, setGuestName] = useState('');
-  const [guestPhone, setGuestPhone] = useState('');
-  const [checkIn, setCheckIn] = useState(() => new Date().toISOString().slice(0, 10));
-  const [checkOut, setCheckOut] = useState('');
-  const [billingMonths, setBillingMonths] = useState('1');
-  const [totalAmount, setTotalAmount] = useState('');
-  const [depositAmount, setDepositAmount] = useState('');
-  const [recordInitialCash, setRecordInitialCash] = useState(true);
+  const [bookingForm, setBookingForm] = useState({
+    unitId: '',
+    guestName: '',
+    guestPhone: '',
+    checkIn: new Date().toISOString().slice(0, 10),
+    checkOut: '',
+    billingMonths: '1',
+    totalAmount: '',
+    depositAmount: '',
+    recordInitialCash: true,
+  });
 
   // Forms: Pengeluaran Staff
-  const [expAmount, setExpAmount] = useState('');
-  const [expCategory, setExpCategory] = useState('listrik');
-  const [expNotes, setExpNotes] = useState('');
+  const [staffExpForm, setStaffExpForm] = useState({
+    amount: '',
+    category: 'listrik',
+    notes: '',
+  });
 
   // Forms: Pengeluaran Operasional Owner/Manager
-  const [opExpAmount, setOpExpAmount] = useState('');
-  const [opExpCategory, setOpExpCategory] = useState('laundry');
-  const [opExpDate, setOpExpDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [opExpUnitId, setOpExpUnitId] = useState('');
-  const [opExpNotes, setOpExpNotes] = useState('');
+  const [opExpForm, setOpExpForm] = useState({
+    amount: '',
+    category: 'laundry',
+    date: new Date().toISOString().slice(0, 10),
+    unitId: '',
+    notes: '',
+  });
 
   // Forms: Gaji Staff (khusus Owner)
-  const [salaryStaffId, setSalaryStaffId] = useState('');
-  const [salaryAmount, setSalaryAmount] = useState('');
-  const [salaryDate, setSalaryDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [salaryNotes, setSalaryNotes] = useState('');
+  const [salaryForm, setSalaryForm] = useState({
+    staffId: '',
+    amount: '',
+    date: new Date().toISOString().slice(0, 10),
+    notes: '',
+  });
 
   // Forms: Top-up Budget
-  const [topUpStaffId, setTopUpStaffId] = useState('');
-  const [topUpAmount, setTopUpAmount] = useState('');
-  const [topUpNotes, setTopUpNotes] = useState('');
-  const [ignoreCarryover, setIgnoreCarryover] = useState(false);
+  const [topUpForm, setTopUpForm] = useState({
+    staffId: '',
+    amount: '',
+    notes: '',
+    ignoreCarryover: false,
+  });
 
   // Forms: Kelola Tim
   const [memberUserId, setMemberUserId] = useState('');
@@ -1218,12 +442,16 @@ export default function App() {
   }, [selectedPropertyId, loadPropertyData]);
 
   useEffect(() => {
-    if (units.length > 0 && !units.some((u) => u.id === bookingUnitId)) {
-      setBookingUnitId(units[0].id);
-    } else if (units.length === 0) {
-      setBookingUnitId('');
-    }
-  }, [units, bookingUnitId]);
+    setBookingForm((prev) => {
+      if (units.length > 0 && !units.some((u) => u.id === prev.unitId)) {
+        return { ...prev, unitId: units[0].id };
+      }
+      if (units.length === 0 && prev.unitId) {
+        return { ...prev, unitId: '' };
+      }
+      return prev;
+    });
+  }, [units]);
 
   const currentProperty = useMemo(
     () => properties.find((p) => p.id === selectedPropertyId) || null,
@@ -1255,8 +483,8 @@ export default function App() {
 
   const selectedBookingUnit = useMemo(
     () =>
-      units.find((u) => u.id === (isKostProperty ? bookingUnitId : units[0]?.id)) || null,
-    [units, isKostProperty, bookingUnitId]
+      units.find((u) => u.id === (isKostProperty ? bookingForm.unitId : units[0]?.id)) || null,
+    [units, isKostProperty, bookingForm.unitId]
   );
 
   const bookedRangesForPicker = useMemo(() => {
@@ -1268,11 +496,11 @@ export default function App() {
           (!editingBooking.unit_id || b.unit_id === editingBooking.unit_id)
       );
     }
-    const targetId = isKostProperty ? bookingUnitId : units[0]?.id;
+    const targetId = isKostProperty ? bookingForm.unitId : units[0]?.id;
     return bookings.filter(
       (b) => b.status !== 'cancelled' && (!targetId || b.unit_id === targetId)
     );
-  }, [datePickerTarget, editingBooking, bookings, isKostProperty, bookingUnitId, units]);
+  }, [datePickerTarget, editingBooking, bookings, isKostProperty, bookingForm.unitId, units]);
 
   const openManageMode = (mode) => {
     setManageMode(mode);
@@ -1307,22 +535,19 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (
-      payableTeamMembers.length > 0 &&
-      !payableTeamMembers.some((m) => m.user_id === topUpStaffId)
-    ) {
-      setTopUpStaffId(payableTeamMembers[0].user_id);
-    }
-  }, [payableTeamMembers, topUpStaffId]);
-
-  useEffect(() => {
-    if (
-      payableTeamMembers.length > 0 &&
-      !payableTeamMembers.some((m) => m.user_id === salaryStaffId)
-    ) {
-      setSalaryStaffId(payableTeamMembers[0].user_id);
-    }
-  }, [payableTeamMembers, salaryStaffId]);
+    if (payableTeamMembers.length === 0) return;
+    const firstId = payableTeamMembers[0].user_id;
+    setTopUpForm((prev) =>
+      payableTeamMembers.some((m) => m.user_id === prev.staffId)
+        ? prev
+        : { ...prev, staffId: firstId }
+    );
+    setSalaryForm((prev) =>
+      payableTeamMembers.some((m) => m.user_id === prev.staffId)
+        ? prev
+        : { ...prev, staffId: firstId }
+    );
+  }, [payableTeamMembers]);
 
   const getMemberLabel = useCallback(
     (userId) => {
@@ -1336,7 +561,7 @@ export default function App() {
   );
 
   const openTopUpForMember = (userId = '') => {
-    if (userId) setTopUpStaffId(userId);
+    if (userId) setTopUpForm((prev) => ({ ...prev, staffId: userId }));
     setShowTopUpForm(true);
   };
 
@@ -1451,29 +676,32 @@ export default function App() {
   const openEditBookingModal = (b) => {
     if (!canEditBookings) return;
     setEditingBooking(b);
-    setEditGuestName(b.guest_name || '');
-    setEditGuestPhone(b.guest_phone || '');
-    setEditCheckIn(b.check_in || '');
-    setEditCheckOut(b.check_out || '');
-    setEditBookingStatus(b.status || 'confirmed');
+    setEditBookingForm({
+      guestName: b.guest_name || '',
+      guestPhone: b.guest_phone || '',
+      checkIn: b.check_in || '',
+      checkOut: b.check_out || '',
+      status: b.status || 'confirmed',
+    });
   };
 
   const handleSaveEditedBooking = async (e) => {
     e.preventDefault();
     if (!editingBooking || !canEditBookings) return;
-    if (!editCheckIn || !editCheckOut || editCheckOut <= editCheckIn) {
+    const { guestName, guestPhone, checkIn: nextIn, checkOut: nextOut, status } = editBookingForm;
+    if (!nextIn || !nextOut || nextOut <= nextIn) {
       return showToast('Tanggal check-out harus lebih besar dari check-in.', 'error');
     }
 
     const overlap =
-      editBookingStatus !== 'cancelled' &&
+      status !== 'cancelled' &&
       bookings.some(
         (b) =>
           b.id !== editingBooking.id &&
           b.status !== 'cancelled' &&
           (!editingBooking.unit_id || b.unit_id === editingBooking.unit_id) &&
-          b.check_in < editCheckOut &&
-          b.check_out > editCheckIn
+          b.check_in < nextOut &&
+          b.check_out > nextIn
       );
     if (overlap) {
       return showToast('Rentang tanggal bentrok dengan reservasi lain.', 'error');
@@ -1484,11 +712,11 @@ export default function App() {
       const { data, error } = await supabase
         .from('bookings')
         .update({
-          guest_name: editGuestName.trim(),
-          guest_phone: editGuestPhone.trim(),
-          check_in: editCheckIn,
-          check_out: editCheckOut,
-          status: editBookingStatus,
+          guest_name: guestName.trim(),
+          guest_phone: guestPhone.trim(),
+          check_in: nextIn,
+          check_out: nextOut,
+          status,
         })
         .eq('id', editingBooking.id)
         .select();
@@ -1655,10 +883,12 @@ export default function App() {
       return showToast('Hanya pembuat transaksi yang bisa mengedit.', 'error');
     }
     setEditingEntry(entry);
-    setEditEntryAmount(String(entry.amount ?? ''));
-    setEditEntryCategory(entry.category || 'lainnya');
-    setEditEntryDate(entry.entry_date || new Date().toISOString().slice(0, 10));
-    setEditEntryNotes(entry.notes || '');
+    setEditEntryForm({
+      amount: String(entry.amount ?? ''),
+      category: entry.category || 'lainnya',
+      date: entry.entry_date || new Date().toISOString().slice(0, 10),
+      notes: entry.notes || '',
+    });
   };
 
   const handleSaveEditedEntry = async (e) => {
@@ -1667,7 +897,7 @@ export default function App() {
     if (editingEntry.created_by !== session.user.id) {
       return showToast('Hanya pembuat transaksi yang bisa mengedit.', 'error');
     }
-    const amt = Number(editEntryAmount);
+    const amt = Number(editEntryForm.amount);
     if (!(amt > 0)) return showToast('Nominal harus lebih dari 0.', 'error');
 
     setSavingEntry(true);
@@ -1676,9 +906,9 @@ export default function App() {
         .from('ledger_entries')
         .update({
           amount: amt,
-          category: editEntryCategory,
-          entry_date: editEntryDate,
-          notes: editEntryNotes.trim(),
+          category: editEntryForm.category,
+          entry_date: editEntryForm.date,
+          notes: editEntryForm.notes.trim(),
           updated_by: session.user.id,
         })
         .eq('id', editingEntry.id)
@@ -1804,9 +1034,6 @@ export default function App() {
     }
   };
 
-  // ==========================================
-  // CRUD PROPERTI & KAMAR KOST
-  // ==========================================
   const handleCreateProperty = async (e) => {
     e.preventDefault();
     if (!propName.trim() || !session?.user?.id) return;
@@ -1950,25 +1177,24 @@ export default function App() {
     }
   };
 
-  // ==========================================
-  // BOOKING, PENGELUARAN OPERASIONAL, GAJI, BUDGET & TIM
-  // ==========================================
   const handleCreateBooking = async (e) => {
     e.preventDefault();
-    if (!currentProperty || !guestName.trim() || !checkIn || !checkOut) return;
-    const targetUnitId = isKostProperty ? bookingUnitId : units[0]?.id || '';
+    if (!currentProperty || !bookingForm.guestName.trim() || !bookingForm.checkIn || !bookingForm.checkOut) {
+      return;
+    }
+    const targetUnitId = isKostProperty ? bookingForm.unitId : units[0]?.id || '';
     if (isKostProperty && !targetUnitId) {
       return showToast('Tambahkan kamar Kost terlebih dahulu di Kelola Unit.', 'error');
     }
-    if (checkOut <= checkIn) {
+    if (bookingForm.checkOut <= bookingForm.checkIn) {
       return showToast('Tanggal keluar / akhir harus lebih besar dari tanggal masuk.', 'error');
     }
 
     try {
       const unit = units.find((u) => u.id === targetUnitId);
-      const months = isKostProperty ? Math.max(1, Number(billingMonths) || 1) : 1;
-      const total = Number(totalAmount) || Number(unit?.base_rate || 0) * months;
-      const deposit = Number(depositAmount) || 0;
+      const months = isKostProperty ? Math.max(1, Number(bookingForm.billingMonths) || 1) : 1;
+      const total = Number(bookingForm.totalAmount) || Number(unit?.base_rate || 0) * months;
+      const deposit = Number(bookingForm.depositAmount) || 0;
 
       const overlap =
         targetUnitId &&
@@ -1976,14 +1202,14 @@ export default function App() {
           (b) =>
             b.unit_id === targetUnitId &&
             b.status !== 'cancelled' &&
-            b.check_in < checkOut &&
-            b.check_out > checkIn
+            b.check_in < bookingForm.checkOut &&
+            b.check_out > bookingForm.checkIn
         );
       if (overlap) {
         return showToast('Tanggal bentrok dengan reservasi aktif pada unit ini.', 'error');
       }
 
-      const checkInDate = new Date(`${checkIn}T00:00:00`);
+      const checkInDate = new Date(`${bookingForm.checkIn}T00:00:00`);
       const paidUntil = isKostProperty
         ? new Date(checkInDate.setMonth(checkInDate.getMonth() + months))
             .toISOString()
@@ -1995,16 +1221,16 @@ export default function App() {
         .insert({
           property_id: currentProperty.id,
           unit_id: targetUnitId || null,
-          guest_name: guestName.trim(),
-          guest_phone: guestPhone.trim(),
-          check_in: checkIn,
-          check_out: checkOut,
+          guest_name: bookingForm.guestName.trim(),
+          guest_phone: bookingForm.guestPhone.trim(),
+          check_in: bookingForm.checkIn,
+          check_out: bookingForm.checkOut,
           status: 'confirmed',
           billing_cycle: isKostProperty ? 'monthly' : 'nightly',
           billing_months: months,
           total_amount: total,
           deposit_amount: deposit,
-          deposit_status: deposit > 0 && recordInitialCash ? 'held' : 'unpaid',
+          deposit_status: deposit > 0 && bookingForm.recordInitialCash ? 'held' : 'unpaid',
           paid_until: paidUntil,
           created_by: session.user.id,
         })
@@ -2012,7 +1238,7 @@ export default function App() {
         .single();
       if (error) throw error;
 
-      if (recordInitialCash) {
+      if (bookingForm.recordInitialCash) {
         const entries = [];
         if (total > 0) {
           entries.push({
@@ -2022,9 +1248,9 @@ export default function App() {
             entry_type: 'rent_in',
             category: 'sewa',
             amount: total,
-            entry_date: checkIn,
-            period_month: isKostProperty ? `${checkIn.slice(0, 7)}-01` : null,
-            notes: `Sewa ${guestName.trim()}`,
+            entry_date: bookingForm.checkIn,
+            period_month: isKostProperty ? `${bookingForm.checkIn.slice(0, 7)}-01` : null,
+            notes: `Sewa ${bookingForm.guestName.trim()}`,
             created_by: session.user.id,
           });
         }
@@ -2036,8 +1262,8 @@ export default function App() {
             entry_type: 'deposit_in',
             category: 'deposit',
             amount: deposit,
-            entry_date: checkIn,
-            notes: `Deposit ${guestName.trim()}`,
+            entry_date: bookingForm.checkIn,
+            notes: `Deposit ${bookingForm.guestName.trim()}`,
             created_by: session.user.id,
           });
         }
@@ -2047,11 +1273,14 @@ export default function App() {
         }
       }
 
-      setGuestName('');
-      setGuestPhone('');
-      setCheckOut('');
-      setTotalAmount('');
-      setDepositAmount('');
+      setBookingForm((prev) => ({
+        ...prev,
+        guestName: '',
+        guestPhone: '',
+        checkOut: '',
+        totalAmount: '',
+        depositAmount: '',
+      }));
       setShowQuickModal(false);
       showToast(isKostProperty ? 'Penghuni kost tersimpan.' : 'Reservasi vila tersimpan.');
       loadPropertyData(currentProperty.id);
@@ -2081,7 +1310,7 @@ export default function App() {
 
   const handleStaffExpense = async (e) => {
     e.preventDefault();
-    const amount = Number(expAmount);
+    const amount = Number(staffExpForm.amount);
     if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
     const todayIso = new Date().toISOString().slice(0, 10);
     try {
@@ -2089,15 +1318,14 @@ export default function App() {
         property_id: currentProperty.id,
         budget_id: activeStaffBudget?.id || null,
         entry_type: 'expense',
-        category: expCategory,
+        category: staffExpForm.category,
         amount,
         entry_date: todayIso,
-        notes: expNotes.trim(),
+        notes: staffExpForm.notes.trim(),
         created_by: session.user.id,
       });
       if (error) throw error;
-      setExpAmount('');
-      setExpNotes('');
+      setStaffExpForm((prev) => ({ ...prev, amount: '', notes: '' }));
       setShowQuickModal(false);
       showToast('Pengeluaran tercatat.');
       loadPropertyData(currentProperty.id);
@@ -2108,23 +1336,21 @@ export default function App() {
 
   const handleOperationalExpense = async (e) => {
     e.preventDefault();
-    const amount = Number(opExpAmount);
+    const amount = Number(opExpForm.amount);
     if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
     try {
       const { error } = await supabase.from('ledger_entries').insert({
         property_id: currentProperty.id,
-        unit_id: isKostProperty && opExpUnitId ? opExpUnitId : null,
+        unit_id: isKostProperty && opExpForm.unitId ? opExpForm.unitId : null,
         entry_type: 'expense',
-        category: opExpCategory,
+        category: opExpForm.category,
         amount,
-        entry_date: opExpDate,
-        notes: opExpNotes.trim(),
+        entry_date: opExpForm.date,
+        notes: opExpForm.notes.trim(),
         created_by: session.user.id,
       });
       if (error) throw error;
-      setOpExpAmount('');
-      setOpExpNotes('');
-      setOpExpUnitId('');
+      setOpExpForm((prev) => ({ ...prev, amount: '', unitId: '', notes: '' }));
       setShowQuickModal(false);
       showToast('Pengeluaran operasional tercatat.');
       loadPropertyData(currentProperty.id);
@@ -2136,11 +1362,11 @@ export default function App() {
   const handleRecordSalary = async (e) => {
     e.preventDefault();
     if (!isOwner) return showToast('Hanya owner yang bisa mencatat gaji staff.', 'error');
-    const amount = Number(salaryAmount);
+    const amount = Number(salaryForm.amount);
     if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
     try {
-      const staffLabel = salaryStaffId ? getMemberLabel(salaryStaffId) : '';
-      const rawNote = salaryNotes.trim();
+      const staffLabel = salaryForm.staffId ? getMemberLabel(salaryForm.staffId) : '';
+      const rawNote = salaryForm.notes.trim();
       const combinedNotes = [staffLabel ? `Gaji: ${staffLabel}` : 'Gaji Staff', rawNote]
         .filter(Boolean)
         .join(' • ');
@@ -2150,14 +1376,13 @@ export default function App() {
         entry_type: 'expense',
         category: 'gaji',
         amount,
-        entry_date: salaryDate,
-        period_month: salaryDate ? `${salaryDate.slice(0, 7)}-01` : null,
+        entry_date: salaryForm.date,
+        period_month: salaryForm.date ? `${salaryForm.date.slice(0, 7)}-01` : null,
         notes: combinedNotes,
         created_by: session.user.id,
       });
       if (error) throw error;
-      setSalaryAmount('');
-      setSalaryNotes('');
+      setSalaryForm((prev) => ({ ...prev, amount: '', notes: '' }));
       setShowQuickModal(false);
       showToast('Pembayaran gaji staff tercatat.');
       loadPropertyData(currentProperty.id);
@@ -2168,19 +1393,17 @@ export default function App() {
 
   const handleTopUp = async (e) => {
     e.preventDefault();
-    if (!currentProperty || !topUpStaffId || !(Number(topUpAmount) > 0)) return;
+    if (!currentProperty || !topUpForm.staffId || !(Number(topUpForm.amount) > 0)) return;
     try {
       const { error } = await supabase.rpc('top_up_staff_budget', {
         p_property_id: currentProperty.id,
-        p_staff_user_id: topUpStaffId.trim(),
-        p_allocated_amount: Number(topUpAmount),
-        p_notes: topUpNotes.trim(),
-        p_ignore_carryover: ignoreCarryover,
+        p_staff_user_id: topUpForm.staffId.trim(),
+        p_allocated_amount: Number(topUpForm.amount),
+        p_notes: topUpForm.notes.trim(),
+        p_ignore_carryover: topUpForm.ignoreCarryover,
       });
       if (error) throw error;
-      setTopUpAmount('');
-      setTopUpNotes('');
-      setIgnoreCarryover(false);
+      setTopUpForm((prev) => ({ ...prev, amount: '', notes: '', ignoreCarryover: false }));
       setShowTopUpForm(false);
       showToast('Top-up budget berhasil.');
       loadPropertyData(currentProperty.id);
@@ -2326,269 +1549,6 @@ export default function App() {
       </div>
     );
   }
-
-  const bookingFormContent = (
-    <form onSubmit={handleCreateBooking} className="space-y-3">
-      {isKostProperty && (
-        <select
-          value={bookingUnitId}
-          onChange={(e) => setBookingUnitId(e.target.value)}
-          disabled={units.length === 0}
-          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px] disabled:opacity-60"
-        >
-          {units.length === 0 ? (
-            <option value="">Belum ada kamar Kost terdaftar</option>
-          ) : (
-            units.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name} ({formatRupiah(u.base_rate)}/bln)
-              </option>
-            ))
-          )}
-        </select>
-      )}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <input
-          required
-          value={guestName}
-          onChange={(e) => setGuestName(e.target.value)}
-          placeholder={isKostProperty ? 'Nama penghuni' : 'Nama tamu'}
-          className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-        <input
-          value={guestPhone}
-          onChange={(e) => setGuestPhone(e.target.value)}
-          placeholder="No. HP / WA"
-          className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-      </div>
-
-      <button
-        type="button"
-        onClick={() => {
-          setDatePickerTarget('create');
-          setDatePickerOpen(true);
-        }}
-        className="w-full rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3.5 py-3 text-left transition flex items-center justify-between gap-2"
-      >
-        <div className="min-w-0">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-            {isKostProperty ? 'Periode Sewa' : 'Tgl Reservasi'}
-          </div>
-          <div
-            className={`text-[15px] font-medium mt-0.5 truncate ${
-              checkIn && checkOut ? 'text-slate-900' : 'text-slate-500'
-            }`}
-          >
-            {checkIn && checkOut
-              ? `${formatDate(checkIn)} – ${formatDate(checkOut)}`
-              : checkIn
-                ? `${formatDate(checkIn)} – Pilih tgl selesai`
-                : isKostProperty
-                  ? 'Pilih tanggal mulai – selesai'
-                  : 'Pilih tanggal check-in – check-out'}
-          </div>
-        </div>
-        {checkIn && checkOut && !isKostProperty ? (
-          <span className="px-2.5 py-1 rounded-full bg-slate-900 text-white text-xs font-bold shrink-0">
-            {diffNights(checkIn, checkOut)} mlm
-          </span>
-        ) : (
-          <Icons.Calendar size={18} className="text-slate-400 shrink-0" />
-        )}
-      </button>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <input
-          type="number"
-          min="0"
-          value={totalAmount}
-          onChange={(e) => setTotalAmount(e.target.value)}
-          placeholder={isKostProperty ? 'Total sewa (Rp)' : 'Total menginap (Rp)'}
-          className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-        <input
-          type="number"
-          min="0"
-          value={depositAmount}
-          onChange={(e) => setDepositAmount(e.target.value)}
-          placeholder="Deposit (Rp)"
-          className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-      </div>
-      {isKostProperty && (
-        <input
-          type="number"
-          min="1"
-          value={billingMonths}
-          onChange={(e) => setBillingMonths(e.target.value)}
-          placeholder="Durasi bayar awal (bulan)"
-          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-      )}
-      <label className="flex items-center gap-2.5 text-[13px] text-slate-600">
-        <input
-          type="checkbox"
-          checked={recordInitialCash}
-          onChange={(e) => setRecordInitialCash(e.target.checked)}
-          className="w-4 h-4"
-        />
-        Catat sewa & deposit ke kas otomatis
-      </label>
-      <button
-        disabled={isKostProperty && units.length === 0}
-        className="w-full bg-slate-900 text-white rounded-xl py-3 text-[15px] font-bold disabled:opacity-50"
-      >
-        Simpan {isKostProperty ? 'Penghuni' : 'Reservasi'}
-      </button>
-    </form>
-  );
-
-  const staffExpenseFormContent = (
-    <form onSubmit={handleStaffExpense} className="space-y-3">
-      <div className="flex gap-2">
-        <input
-          type="number"
-          required
-          min="1"
-          value={expAmount}
-          onChange={(e) => setExpAmount(e.target.value)}
-          placeholder="Nominal (Rp)"
-          className="flex-1 border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-        <select
-          value={expCategory}
-          onChange={(e) => setExpCategory(e.target.value)}
-          className="border border-slate-200 bg-slate-50 rounded-xl px-3 py-3 text-[15px]"
-        >
-          <option value="laundry">Laundry</option>
-          <option value="listrik">Listrik</option>
-          <option value="snack">Snack</option>
-          <option value="air">Air</option>
-          <option value="cleaning">Cleaning</option>
-          <option value="maintenance">Maintenance</option>
-          <option value="lainnya">Lainnya</option>
-        </select>
-      </div>
-      <input
-        value={expNotes}
-        onChange={(e) => setExpNotes(e.target.value)}
-        placeholder="Catatan belanja"
-        className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-      />
-      <button className="w-full bg-amber-600 text-white rounded-xl py-3 text-[15px] font-bold">
-        Simpan Pengeluaran
-      </button>
-    </form>
-  );
-
-  const operationalExpenseFormContent = (
-    <form onSubmit={handleOperationalExpense} className="space-y-3">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <select
-          value={opExpCategory}
-          onChange={(e) => setOpExpCategory(e.target.value)}
-          className="border border-slate-200 bg-slate-50 rounded-xl px-3 py-3 text-[15px]"
-        >
-          <option value="laundry">Laundry</option>
-          <option value="listrik">Listrik</option>
-          <option value="snack">Snack</option>
-          <option value="air">Air</option>
-          <option value="cleaning">Cleaning</option>
-          <option value="maintenance">Maintenance</option>
-          <option value="lainnya">Lainnya</option>
-        </select>
-        <input
-          type="date"
-          required
-          value={opExpDate}
-          onChange={(e) => setOpExpDate(e.target.value)}
-          className="border border-slate-200 bg-slate-50 rounded-xl px-3 py-3 text-[15px]"
-        />
-      </div>
-      <input
-        type="number"
-        required
-        min="1"
-        value={opExpAmount}
-        onChange={(e) => setOpExpAmount(e.target.value)}
-        placeholder="Nominal pengeluaran (Rp)"
-        className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-      />
-      {isKostProperty && units.length > 0 && (
-        <select
-          value={opExpUnitId}
-          onChange={(e) => setOpExpUnitId(e.target.value)}
-          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        >
-          <option value="">Biaya bersama properti</option>
-          {units.map((u) => (
-            <option key={u.id} value={u.id}>
-              Kamar: {u.name}
-            </option>
-          ))}
-        </select>
-      )}
-      <input
-        value={opExpNotes}
-        onChange={(e) => setOpExpNotes(e.target.value)}
-        placeholder="Catatan (mis. Token listrik bulan Des / Laundry sprei)"
-        className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-      />
-      <button className="w-full bg-amber-600 hover:bg-amber-700 text-white rounded-xl py-3 text-[15px] font-bold">
-        Simpan Pengeluaran Operasional
-      </button>
-    </form>
-  );
-
-  const salaryFormContent = (
-    <form onSubmit={handleRecordSalary} className="space-y-3">
-      {payableTeamMembers.length > 0 ? (
-        <select
-          value={salaryStaffId}
-          onChange={(e) => setSalaryStaffId(e.target.value)}
-          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        >
-          {payableTeamMembers.map((m) => (
-            <option key={m.user_id} value={m.user_id}>
-              {getMemberLabel(m.user_id)} ({m.role})
-            </option>
-          ))}
-        </select>
-      ) : (
-        <p className="text-[13px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5">
-          Belum ada anggota tim (staff/manager) terdaftar. Tulis nama penerima di kolom catatan.
-        </p>
-      )}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <input
-          type="number"
-          required
-          min="1"
-          value={salaryAmount}
-          onChange={(e) => setSalaryAmount(e.target.value)}
-          placeholder="Nominal gaji (Rp)"
-          className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-        <input
-          type="date"
-          required
-          value={salaryDate}
-          onChange={(e) => setSalaryDate(e.target.value)}
-          className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-      </div>
-      <input
-        value={salaryNotes}
-        onChange={(e) => setSalaryNotes(e.target.value)}
-        placeholder="Catatan (mis. Gaji Des 2026 / Bonus)"
-        className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-      />
-      <button className="w-full bg-rose-600 hover:bg-rose-700 text-white rounded-xl py-3 text-[15px] font-bold">
-        Simpan Pembayaran Gaji
-      </button>
-    </form>
-  );
 
   const renderBookingRow = (b) => {
     const unit = units.find((u) => u.id === b.unit_id);
@@ -2906,93 +1866,6 @@ export default function App() {
     </div>
   );
 
-  const accountProfilePageContent = (
-    <div className="space-y-4">
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base font-bold text-slate-900">Profil & Email</h2>
-          <p className="text-[13px] text-slate-500">
-            Role: {isOwner ? 'OWNER' : isManager ? 'MANAGER' : isStaff ? 'STAFF' : 'ANGGOTA'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setAccountPageOpen(false)}
-          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 text-[13px] font-bold text-slate-700 hover:bg-slate-50 shrink-0"
-        >
-          <Icons.ChevronLeft size={16} />
-          <span>Kembali</span>
-        </button>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
-            UUID Akun
-          </div>
-          <div className="text-[13px] font-mono text-slate-700 truncate mt-0.5">
-            {session.user.id}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={handleCopyUuid}
-          className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-[13px] font-bold shrink-0"
-        >
-          Salin
-        </button>
-      </div>
-
-      <form
-        onSubmit={handleSaveProfile}
-        className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-2.5"
-      >
-        <div className="text-[15px] font-bold text-slate-800">Profil Pengguna</div>
-        <input
-          value={profileFullName}
-          onChange={(e) => setProfileFullName(e.target.value)}
-          placeholder="Nama lengkap"
-          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-        <input
-          type="tel"
-          value={profilePhone}
-          onChange={(e) => setProfilePhone(e.target.value)}
-          placeholder="No. telepon / WhatsApp"
-          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-        <button
-          type="submit"
-          disabled={savingProfile}
-          className="w-full bg-slate-900 text-white rounded-xl py-3 text-[15px] font-bold disabled:opacity-60"
-        >
-          {savingProfile ? 'Menyimpan...' : 'Simpan Profil'}
-        </button>
-      </form>
-
-      <form
-        onSubmit={handleUpdateEmail}
-        className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-2.5"
-      >
-        <div className="text-[15px] font-bold text-slate-800">Email Akun</div>
-        <input
-          type="email"
-          required
-          value={accountEmail}
-          onChange={(e) => setAccountEmail(e.target.value)}
-          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-        />
-        <button
-          type="submit"
-          disabled={savingEmail}
-          className="w-full bg-amber-600 hover:bg-amber-700 text-white rounded-xl py-3 text-[15px] font-bold disabled:opacity-60"
-        >
-          {savingEmail ? 'Mengirim...' : 'Ganti Email'}
-        </button>
-      </form>
-    </div>
-  );
-
   const teamManageSectionContent = (
     <div className="space-y-3.5">
       {isOwner && (
@@ -3151,24 +2024,12 @@ export default function App() {
     </div>
   );
 
-  const quickModalTitle = isStaff
-    ? 'Catat Pengeluaran Operasional'
-    : quickModalMode === 'expense'
-      ? 'Catat Pengeluaran Operasional'
-      : quickModalMode === 'salary'
-        ? 'Catat Gaji Staff'
-        : quickModalMode === 'booking'
-          ? isKostProperty
-            ? 'Tambah Penghuni Kost'
-            : 'Tambah Reservasi Vila'
-          : 'Aksi Cepat';
-
   const isEditingBookingDatePickerOpen = datePickerOpen && datePickerTarget === 'edit';
+  const roleLabel = isOwner ? 'OWNER' : isManager ? 'MANAGER' : isStaff ? 'STAFF' : 'ANGGOTA';
 
   return (
     <div className="h-[100dvh] w-full overflow-hidden bg-slate-50 sm:bg-slate-200/70 sm:py-4 flex justify-center items-center font-sans text-slate-900">
       <div className="w-full sm:max-w-md h-full sm:h-[860px] sm:max-h-[92dvh] bg-slate-50 sm:rounded-[32px] sm:shadow-2xl sm:border sm:border-slate-200/90 flex flex-col relative overflow-hidden">
-        {/* Top Bar Tetap */}
         <header className="shrink-0 bg-white/95 backdrop-blur border-b border-slate-100 px-4 safe-top pb-3.5 z-20">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -3181,9 +2042,7 @@ export default function App() {
                 </h1>
                 <div className="flex items-center gap-1.5 text-xs text-slate-500 truncate">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                  <span className="truncate">
-                    {isOwner ? 'OWNER' : isManager ? 'MANAGER' : isStaff ? 'STAFF' : 'TERHUBUNG'}
-                  </span>
+                  <span className="truncate">{roleLabel}</span>
                 </div>
               </div>
             </div>
@@ -3340,7 +2199,6 @@ export default function App() {
           </div>
         </header>
 
-        {/* Area Konten Scrollable + Pull-to-Refresh */}
         <main
           ref={mainScrollRef}
           onTouchStart={handleTouchStart}
@@ -3383,10 +2241,25 @@ export default function App() {
             <div className="text-xs text-slate-400 text-right">Menyinkronkan data...</div>
           )}
 
-          {/* HALAMAN PROFIL & EMAIL (IN-PAGE) */}
-          {accountPageOpen && accountProfilePageContent}
+          {accountPageOpen && (
+            <AccountProfilePage
+              roleLabel={roleLabel}
+              userId={session.user.id}
+              onBack={() => setAccountPageOpen(false)}
+              onCopyUuid={handleCopyUuid}
+              profileFullName={profileFullName}
+              setProfileFullName={setProfileFullName}
+              profilePhone={profilePhone}
+              setProfilePhone={setProfilePhone}
+              savingProfile={savingProfile}
+              onSaveProfile={handleSaveProfile}
+              accountEmail={accountEmail}
+              setAccountEmail={setAccountEmail}
+              savingEmail={savingEmail}
+              onUpdateEmail={handleUpdateEmail}
+            />
+          )}
 
-          {/* MODE KELOLA UNIT */}
           {!accountPageOpen && !isStaff && manageMode === 'units' && (
             <div className="space-y-4">
               <form
@@ -3659,7 +2532,6 @@ export default function App() {
             </div>
           )}
 
-          {/* MODE KELOLA TIM */}
           {!accountPageOpen && !isStaff && manageMode === 'team' && teamManageSectionContent}
 
           {!accountPageOpen && !currentProperty && !manageMode && (
@@ -3836,261 +2708,29 @@ export default function App() {
               {activeTab === 'history' && historyTabContent}
               {activeTab === 'schedule' && scheduleCalendarContent}
 
-              {activeTab === 'budget' &&
-                (canManageBudget ? (
-                  <div className="space-y-4">
-                    {/* 1. Hero Ringkasan Kas Tim */}
-                    <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-lg space-y-3.5">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="text-[12px] uppercase tracking-wider text-slate-400">
-                            Saldo Kas di Anggota
-                          </div>
-                          <div className="text-3xl font-extrabold tracking-tight mt-1">
-                            {displayMoney(staffTopUpSummary.grandCashOnHand)}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setShowTopUpForm((prev) => !prev)}
-                          className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[13px] font-extrabold shrink-0 transition"
-                        >
-                          {showTopUpForm ? 'Tutup' : '+ Top-Up'}
-                        </button>
-                      </div>
-                      <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-[13px] text-slate-300">
-                        <span>Total Top-Up: {displayMoney(staffTopUpSummary.grandTotal)}</span>
-                        <span>Terpakai: {displayMoney(staffTopUpSummary.grandSpent)}</span>
-                      </div>
-                    </div>
-
-                    {/* Form Top-Up (Collapsible) */}
-                    {showTopUpForm && (
-                      <form
-                        onSubmit={handleTopUp}
-                        className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3"
-                      >
-                        <div className="flex items-center justify-between">
-                          <h3 className="text-[15px] font-bold text-slate-900">Top-Up Petty Cash</h3>
-                          <button
-                            type="button"
-                            onClick={() => setShowTopUpForm(false)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
-                          >
-                            <Icons.X size={16} />
-                          </button>
-                        </div>
-                        {payableTeamMembers.length > 0 ? (
-                          <select
-                            value={topUpStaffId}
-                            onChange={(e) => setTopUpStaffId(e.target.value)}
-                            className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-                          >
-                            {payableTeamMembers.map((m) => (
-                              <option key={m.user_id} value={m.user_id}>
-                                {getMemberLabel(m.user_id)} ({m.role})
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            value={topUpStaffId}
-                            onChange={(e) => setTopUpStaffId(e.target.value)}
-                            placeholder="UUID user_id penerima"
-                            className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[13px]"
-                          />
-                        )}
-                        <input
-                          type="number"
-                          min="1"
-                          required
-                          value={topUpAmount}
-                          onChange={(e) => setTopUpAmount(e.target.value)}
-                          placeholder="Nominal top-up (Rp)"
-                          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-                        />
-                        <input
-                          value={topUpNotes}
-                          onChange={(e) => setTopUpNotes(e.target.value)}
-                          placeholder="Catatan (opsional)"
-                          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-                        />
-                        <label className="flex items-center gap-2 text-[13px] text-slate-600">
-                          <input
-                            type="checkbox"
-                            checked={ignoreCarryover}
-                            onChange={(e) => setIgnoreCarryover(e.target.checked)}
-                            className="w-4 h-4 rounded"
-                          />
-                          Abaikan potongan minus sebelumnya
-                        </label>
-                        <button className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl py-3 text-[15px] font-bold">
-                          Kirim Top-Up
-                        </button>
-                      </form>
-                    )}
-
-                    {/* 2. Posisi Saldo Kas Masing-Masing Anggota */}
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between px-0.5">
-                        <h2 className="text-[13px] font-bold uppercase tracking-wider text-slate-500">
-                          Posisi Kas Anggota
-                        </h2>
-                        <span className="text-xs text-slate-400">
-                          {pettyCashRecipientCards.length} orang
-                        </span>
-                      </div>
-
-                      {pettyCashRecipientCards.length === 0 ? (
-                        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 text-[14px] text-slate-400 text-center">
-                          Belum ada anggota dengan petty cash.
-                        </div>
-                      ) : (
-                        pettyCashRecipientCards.map((row) => {
-                          const label = getMemberLabel(row.userId);
-                          const initial = label.trim().charAt(0).toUpperCase() || '?';
-                          const ratio =
-                            row.totalAllocated > 0
-                              ? Math.min(100, Math.round((row.totalSpent / row.totalAllocated) * 100))
-                              : 0;
-                          const isMinus = row.cumulativeCashOnHand < 0;
-
-                          return (
-                            <div
-                              key={row.userId}
-                              className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3"
-                            >
-                              <div className="flex items-center justify-between gap-3">
-                                <div className="flex items-center gap-3 min-w-0">
-                                  <div className="w-10 h-10 rounded-2xl bg-slate-100 text-slate-800 font-extrabold text-sm flex items-center justify-center shrink-0">
-                                    {initial}
-                                  </div>
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="font-bold text-slate-900 truncate">
-                                        {label}
-                                      </span>
-                                      <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 shrink-0">
-                                        {row.role}
-                                      </span>
-                                    </div>
-                                    <div className="text-xs text-slate-500 mt-0.5">
-                                      Terpakai {displayMoney(row.totalSpent)} dari{' '}
-                                      {displayMoney(row.totalAllocated)}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <div className="text-right shrink-0">
-                                  <div
-                                    className={`text-sm font-extrabold tabular-nums ${
-                                      isMinus ? 'text-rose-600' : 'text-emerald-600'
-                                    }`}
-                                  >
-                                    {displayMoney(row.cumulativeCashOnHand)}
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => openTopUpForMember(row.userId)}
-                                    className="mt-1 px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold"
-                                  >
-                                    Top-Up
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                                <div
-                                  style={{ width: `${ratio}%` }}
-                                  className={`h-full rounded-full transition-all ${
-                                    isMinus ? 'bg-rose-500' : 'bg-amber-500'
-                                  }`}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-
-                    {/* 3. Riwayat Top-Up */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <h2 className="text-[15px] font-bold text-slate-900">Riwayat Top-Up</h2>
-                        <span className="text-xs text-slate-400">
-                          {filteredTopUpHistory.length} transaksi
-                        </span>
-                      </div>
-
-                      {pettyCashRecipientCards.length > 1 && (
-                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setTopUpHistoryFilter('all')}
-                            className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
-                              topUpHistoryFilter === 'all'
-                                ? 'bg-slate-900 text-white'
-                                : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            Semua
-                          </button>
-                          {pettyCashRecipientCards.map((r) => (
-                            <button
-                              key={r.userId}
-                              type="button"
-                              onClick={() => setTopUpHistoryFilter(r.userId)}
-                              className={`px-3 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
-                                topUpHistoryFilter === r.userId
-                                  ? 'bg-slate-900 text-white'
-                                  : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {getMemberLabel(r.userId)}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {filteredTopUpHistory.length === 0 ? (
-                        <p className="text-[14px] text-slate-400 py-4 text-center">
-                          Belum ada riwayat top-up.
-                        </p>
-                      ) : (
-                        <ul className="divide-y divide-slate-100 text-[14px] max-h-72 overflow-y-auto">
-                          {filteredTopUpHistory.map((b) => (
-                            <li
-                              key={b.id}
-                              className="py-3 flex items-center justify-between gap-3"
-                            >
-                              <div className="min-w-0">
-                                <div className="font-semibold text-slate-900 truncate">
-                                  {getMemberLabel(b.user_id)}
-                                </div>
-                                <div className="text-xs text-slate-500 truncate mt-0.5">
-                                  {formatDate(b.period_start)}
-                                  {b.notes ? ` • ${b.notes}` : ''}
-                                </div>
-                              </div>
-                              <div className="font-bold text-emerald-600 tabular-nums shrink-0">
-                                +{displayMoney(b.allocated_amount)}
-                              </div>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="bg-white rounded-2xl border border-slate-200/80 p-4 text-[15px] text-slate-500">
-                    Akun Anda tidak memiliki izin mengelola budget staff.
-                  </div>
-                ))}
+              {activeTab === 'budget' && (
+                <BudgetTab
+                  canManageBudget={canManageBudget}
+                  displayMoney={displayMoney}
+                  staffTopUpSummary={staffTopUpSummary}
+                  showTopUpForm={showTopUpForm}
+                  setShowTopUpForm={setShowTopUpForm}
+                  payableTeamMembers={payableTeamMembers}
+                  getMemberLabel={getMemberLabel}
+                  topUpForm={topUpForm}
+                  setTopUpForm={setTopUpForm}
+                  onSubmitTopUp={handleTopUp}
+                  pettyCashRecipientCards={pettyCashRecipientCards}
+                  onOpenTopUpForMember={openTopUpForMember}
+                  topUpHistoryFilter={topUpHistoryFilter}
+                  setTopUpHistoryFilter={setTopUpHistoryFilter}
+                  filteredTopUpHistory={filteredTopUpHistory}
+                />
+              )}
             </>
           )}
         </main>
 
-        {/* Bottom Nav Tetap */}
         {currentProperty && (
           <nav className="shrink-0 bg-white/95 backdrop-blur border-t border-slate-100 px-2 pt-2 safe-bottom z-20">
             <div className="grid grid-cols-5 items-center">
@@ -4159,248 +2799,77 @@ export default function App() {
         <AirbnbDateRangePicker
           open={datePickerOpen}
           onClose={() => setDatePickerOpen(false)}
-          checkIn={datePickerTarget === 'edit' ? editCheckIn : checkIn}
-          checkOut={datePickerTarget === 'edit' ? editCheckOut : checkOut}
+          checkIn={datePickerTarget === 'edit' ? editBookingForm.checkIn : bookingForm.checkIn}
+          checkOut={datePickerTarget === 'edit' ? editBookingForm.checkOut : bookingForm.checkOut}
           isKost={isKostProperty}
           baseRate={Number(selectedBookingUnit?.base_rate || 0)}
           bookedRanges={bookedRangesForPicker}
           onSave={(nextIn, nextOut) => {
             if (datePickerTarget === 'edit') {
-              setEditCheckIn(nextIn);
-              setEditCheckOut(nextOut);
+              setEditBookingForm((prev) => ({ ...prev, checkIn: nextIn, checkOut: nextOut }));
             } else {
-              setCheckIn(nextIn);
-              setCheckOut(nextOut);
-              if (!isKostProperty && !totalAmount && selectedBookingUnit?.base_rate > 0) {
-                const nights = diffNights(nextIn, nextOut);
-                if (nights > 0) {
-                  setTotalAmount(String(nights * Number(selectedBookingUnit.base_rate)));
-                }
-              }
+              setBookingForm((prev) => {
+                const nextTotal =
+                  !isKostProperty && !prev.totalAmount && selectedBookingUnit?.base_rate > 0
+                    ? String(diffNights(nextIn, nextOut) * Number(selectedBookingUnit.base_rate))
+                    : prev.totalAmount;
+                return { ...prev, checkIn: nextIn, checkOut: nextOut, totalAmount: nextTotal };
+              });
             }
           }}
         />
 
-        {/* Modal Edit Reservasi */}
-        {editingBooking && canEditBookings && !isEditingBookingDatePickerOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-3">
-            <form
-              onSubmit={handleSaveEditedBooking}
-              className="w-full sm:max-w-md bg-white rounded-3xl p-5 safe-bottom shadow-2xl space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-slate-900">Edit Jadwal Reservasi</h3>
-                <button
-                  type="button"
-                  onClick={() => setEditingBooking(null)}
-                  className="p-2 rounded-full bg-slate-100 text-slate-600"
-                >
-                  <Icons.X size={18} />
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  required
-                  value={editGuestName}
-                  onChange={(e) => setEditGuestName(e.target.value)}
-                  placeholder="Nama tamu / penghuni"
-                  className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-                />
-                <input
-                  value={editGuestPhone}
-                  onChange={(e) => setEditGuestPhone(e.target.value)}
-                  placeholder="No. HP / WA"
-                  className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setDatePickerTarget('edit');
-                  setDatePickerOpen(true);
-                }}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3.5 py-3 text-left transition flex items-center justify-between"
-              >
-                <div className="text-[15px] font-semibold text-slate-800">
-                  {editCheckIn && editCheckOut
-                    ? `${formatDate(editCheckIn)} – ${formatDate(editCheckOut)}`
-                    : 'Pilih rentang tanggal'}
-                </div>
-                <Icons.Calendar size={18} className="text-slate-500" />
-              </button>
-              <select
-                value={editBookingStatus}
-                onChange={(e) => setEditBookingStatus(e.target.value)}
-                className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-              >
-                <option value="confirmed">confirmed</option>
-                <option value="checked_in">checked_in</option>
-                <option value="checked_out">checked_out</option>
-                <option value="cancelled">cancelled</option>
-              </select>
-              <button
-                type="submit"
-                disabled={savingBooking}
-                className="w-full bg-slate-900 text-white rounded-xl py-3 text-[15px] font-bold disabled:opacity-60"
-              >
-                {savingBooking ? 'Menyimpan...' : 'Simpan Perubahan'}
-              </button>
-            </form>
-          </div>
-        )}
+        <BookingEditModal
+          booking={canEditBookings && !isEditingBookingDatePickerOpen ? editingBooking : null}
+          onClose={() => setEditingBooking(null)}
+          form={editBookingForm}
+          setForm={setEditBookingForm}
+          onOpenDatePicker={() => {
+            setDatePickerTarget('edit');
+            setDatePickerOpen(true);
+          }}
+          onSubmit={handleSaveEditedBooking}
+          saving={savingBooking}
+        />
 
-        {/* Modal Edit Transaksi */}
-        {editingEntry && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-3">
-            <form
-              onSubmit={handleSaveEditedEntry}
-              className="w-full sm:max-w-md bg-white rounded-3xl p-5 safe-bottom shadow-2xl space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-bold text-slate-900">Edit Transaksi</h3>
-                <button
-                  type="button"
-                  onClick={() => setEditingEntry(null)}
-                  className="p-2 rounded-full bg-slate-100 text-slate-600"
-                >
-                  <Icons.X size={18} />
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  value={editEntryAmount}
-                  onChange={(e) => setEditEntryAmount(e.target.value)}
-                  className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-                />
-                <input
-                  type="date"
-                  required
-                  value={editEntryDate}
-                  onChange={(e) => setEditEntryDate(e.target.value)}
-                  className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-                />
-              </div>
-              <input
-                value={editEntryCategory}
-                onChange={(e) => setEditEntryCategory(e.target.value)}
-                placeholder="Kategori"
-                className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-              />
-              <input
-                value={editEntryNotes}
-                onChange={(e) => setEditEntryNotes(e.target.value)}
-                placeholder="Catatan"
-                className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-              />
-              <button
-                type="submit"
-                disabled={savingEntry}
-                className="w-full bg-slate-900 text-white rounded-xl py-3 text-[15px] font-bold disabled:opacity-60"
-              >
-                {savingEntry ? 'Menyimpan...' : 'Simpan Perubahan'}
-              </button>
-            </form>
-          </div>
-        )}
+        <LedgerEntryEditModal
+          entry={editingEntry}
+          onClose={() => setEditingEntry(null)}
+          form={editEntryForm}
+          setForm={setEditEntryForm}
+          onSubmit={handleSaveEditedEntry}
+          saving={savingEntry}
+        />
 
-        {/* Modal Quick Action Sheet */}
-        {showQuickModal && currentProperty && (
-          <div className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-3">
-            <div className="w-full sm:max-w-md bg-white rounded-3xl p-5 safe-bottom shadow-2xl space-y-3.5 max-h-[90dvh] overflow-y-auto">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  {!isStaff && quickModalMode !== 'menu' && (
-                    <button
-                      type="button"
-                      onClick={() => setQuickModalMode('menu')}
-                      className="p-2 rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200"
-                      title="Kembali ke menu"
-                    >
-                      <Icons.ChevronLeft size={18} />
-                    </button>
-                  )}
-                  <h3 className="text-base font-bold text-slate-900 truncate">{quickModalTitle}</h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowQuickModal(false)}
-                  className="p-2 rounded-full bg-slate-100 text-slate-600 shrink-0"
-                >
-                  <Icons.X size={18} />
-                </button>
-              </div>
-
-              {isStaff ? (
-                staffExpenseFormContent
-              ) : quickModalMode === 'menu' ? (
-                <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setQuickModalMode('expense')}
-                    className="w-full flex items-center gap-3.5 p-3.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-amber-50 hover:border-amber-200 text-left transition"
-                  >
-                    <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                      <Icons.Receipt size={20} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[15px] font-bold text-slate-900">
-                        Catat Pengeluaran Operasional
-                      </div>
-                      <div className="text-[13px] text-slate-500">
-                        Laundry, listrik, snack, air, cleaning, dll.
-                      </div>
-                    </div>
-                  </button>
-
-                  {isOwner && (
-                    <button
-                      type="button"
-                      onClick={() => setQuickModalMode('salary')}
-                      className="w-full flex items-center gap-3.5 p-3.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-rose-50 hover:border-rose-200 text-left transition"
-                    >
-                      <div className="w-11 h-11 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
-                        <Icons.Users size={20} />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[15px] font-bold text-slate-900">Catat Gaji Staff</div>
-                        <div className="text-[13px] text-slate-500">
-                          Khusus owner • masuk ke kas pengeluaran
-                        </div>
-                      </div>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setQuickModalMode('booking')}
-                    className="w-full flex items-center gap-3.5 p-3.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-left transition"
-                  >
-                    <div className="w-11 h-11 rounded-xl bg-slate-200 text-slate-700 flex items-center justify-center shrink-0">
-                      <Icons.Calendar size={20} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="text-[15px] font-bold text-slate-900">
-                        {isKostProperty ? 'Tambah Penghuni Kost' : 'Tambah Reservasi Vila'}
-                      </div>
-                      <div className="text-[13px] text-slate-500">
-                        Pintasan ke form pemesanan unit
-                      </div>
-                    </div>
-                  </button>
-                </div>
-              ) : quickModalMode === 'expense' ? (
-                operationalExpenseFormContent
-              ) : quickModalMode === 'salary' && isOwner ? (
-                salaryFormContent
-              ) : (
-                bookingFormContent
-              )}
-            </div>
-          </div>
-        )}
+        <QuickActionModal
+          open={showQuickModal && Boolean(currentProperty)}
+          onClose={() => setShowQuickModal(false)}
+          isStaff={isStaff}
+          isOwner={isOwner}
+          isKostProperty={isKostProperty}
+          currentPropertyName={currentProperty?.name || ''}
+          units={units}
+          payableTeamMembers={payableTeamMembers}
+          getMemberLabel={getMemberLabel}
+          quickModalMode={quickModalMode}
+          setQuickModalMode={setQuickModalMode}
+          onOpenDatePicker={() => {
+            setDatePickerTarget('create');
+            setDatePickerOpen(true);
+          }}
+          bookingForm={bookingForm}
+          setBookingForm={setBookingForm}
+          onSubmitBooking={handleCreateBooking}
+          staffExpForm={staffExpForm}
+          setStaffExpForm={setStaffExpForm}
+          onSubmitStaffExpense={handleStaffExpense}
+          opExpForm={opExpForm}
+          setOpExpForm={setOpExpForm}
+          onSubmitOpExpense={handleOperationalExpense}
+          salaryForm={salaryForm}
+          setSalaryForm={setSalaryForm}
+          onSubmitSalary={handleRecordSalary}
+        />
       </div>
     </div>
   );
