@@ -18,6 +18,22 @@ import LedgerEntryEditModal from './components/modals/LedgerEntryEditModal';
 import BudgetTab from './components/workspace/BudgetTab';
 import AccountProfilePage from './components/workspace/AccountProfilePage';
 
+function getDayGroupLabel(dateStr, todayIso) {
+  if (!dateStr) return 'Tanpa tanggal';
+  if (dateStr === todayIso) return 'Hari ini';
+  const today = new Date(`${todayIso}T00:00:00`);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (dateStr === yesterday.toISOString().slice(0, 10)) return 'Kemarin';
+  return formatDate(dateStr);
+}
+
+function getCategoryBadgeStyle(category, isIncome) {
+  if (isIncome) return 'bg-emerald-50 text-emerald-700 border-emerald-200/70';
+  if (category === 'gaji') return 'bg-amber-50 text-amber-800 border-amber-200/70';
+  return 'bg-rose-50 text-rose-700 border-rose-200/70';
+}
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -42,6 +58,8 @@ export default function App() {
   // Layout & navigation
   const [activeTab, setActiveTab] = useState('overview');
   const [historyFilter, setHistoryFilter] = useState('all');
+  const [historyVisibleCount, setHistoryVisibleCount] = useState(20);
+  const [guestModalType, setGuestModalType] = useState(null); // 'checked_in' | 'confirmed' | null
   const [showQuickModal, setShowQuickModal] = useState(false);
   const [quickModalMode, setQuickModalMode] = useState('menu');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -306,7 +324,8 @@ export default function App() {
             .from('ledger_entries')
             .select('*')
             .eq('property_id', propertyId)
-            .order('entry_date', { ascending: false }),
+            .order('entry_date', { ascending: false })
+            .limit(300),
           supabase
             .from('staff_budgets')
             .select('*')
@@ -433,13 +452,19 @@ export default function App() {
       setEditingUnitId(null);
       setEditingEntry(null);
       setEditingBooking(null);
+      setGuestModalType(null);
       setCalendarUnitFilter('all');
       setSelectedCalendarDate('');
       setShowTopUpForm(false);
       setTopUpHistoryFilter('all');
+      setHistoryVisibleCount(20);
       loadPropertyData(selectedPropertyId);
     }
   }, [selectedPropertyId, loadPropertyData]);
+
+  useEffect(() => {
+    setHistoryVisibleCount(20);
+  }, [historyFilter, activeTab]);
 
   useEffect(() => {
     setBookingForm((prev) => {
@@ -475,11 +500,21 @@ export default function App() {
     isOwner || (isManager && Boolean(currentMember?.can_manage_ledger));
   const canEditBookings = isOwner || isManager;
 
-  const bookingSummary = useMemo(() => {
-    const checkedIn = bookings.filter((b) => b.status === 'checked_in').length;
-    const upcoming = bookings.filter((b) => b.status === 'confirmed').length;
-    return { checkedIn, upcoming, activeTotal: checkedIn + upcoming };
-  }, [bookings]);
+  const checkedInBookings = useMemo(
+    () =>
+      bookings
+        .filter((b) => b.status === 'checked_in')
+        .sort((a, b) => String(a.check_out).localeCompare(String(b.check_out))),
+    [bookings]
+  );
+
+  const upcomingBookings = useMemo(
+    () =>
+      bookings
+        .filter((b) => b.status === 'confirmed')
+        .sort((a, b) => String(a.check_in).localeCompare(String(b.check_in))),
+    [bookings]
+  );
 
   const selectedBookingUnit = useMemo(
     () =>
@@ -675,6 +710,7 @@ export default function App() {
 
   const openEditBookingModal = (b) => {
     if (!canEditBookings) return;
+    setGuestModalType(null);
     setEditingBooking(b);
     setEditBookingForm({
       guestName: b.guest_name || '',
@@ -719,6 +755,7 @@ export default function App() {
           status,
         })
         .eq('id', editingBooking.id)
+        .eq('property_id', currentProperty.id)
         .select();
       if (error) throw error;
       if (!data || data.length === 0) {
@@ -877,6 +914,27 @@ export default function App() {
     }
     return visibleLedger;
   }, [visibleLedger, historyFilter]);
+
+  const groupedHistory = useMemo(() => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const sliced = filteredLedger.slice(0, historyVisibleCount);
+    const groups = [];
+    const map = new Map();
+    for (const entry of sliced) {
+      const key = entry.entry_date || 'unknown';
+      if (!map.has(key)) {
+        const g = { key, label: getDayGroupLabel(entry.entry_date, todayIso), items: [] };
+        map.set(key, g);
+        groups.push(g);
+      }
+      map.get(key).items.push(entry);
+    }
+    return {
+      groups,
+      shownCount: sliced.length,
+      remainingCount: Math.max(0, filteredLedger.length - sliced.length),
+    };
+  }, [filteredLedger, historyVisibleCount]);
 
   const openEditEntryModal = (entry) => {
     if (entry.created_by !== session?.user?.id) {
@@ -1075,15 +1133,28 @@ export default function App() {
     const trimmed = editingPropName.trim();
     if (!trimmed) return showToast('Nama properti tidak boleh kosong.', 'error');
     try {
+      const targetProp = properties.find((p) => p.id === propId);
       const { error } = await supabase
         .from('properties')
         .update({ name: trimmed })
         .eq('id', propId);
       if (error) throw error;
+
+      if (targetProp?.business_type === 'villa') {
+        await supabase
+          .from('units')
+          .update({ name: trimmed })
+          .eq('property_id', propId)
+          .eq('unit_kind', 'entire_home');
+      }
+
       setEditingPropId(null);
       setEditingPropName('');
       showToast('Nama properti diperbarui.');
       await loadBase(session.user.id);
+      if (propId === selectedPropertyId) {
+        await loadPropertyData(propId);
+      }
     } catch (err) {
       showToast(`Gagal mengubah nama: ${err.message}`, 'error');
     }
@@ -1296,6 +1367,7 @@ export default function App() {
         .from('bookings')
         .update({ status: nextStatus })
         .eq('id', bookingId)
+        .eq('property_id', currentProperty.id)
         .select();
       if (error) throw error;
       if (!data || data.length === 0) {
@@ -1447,7 +1519,8 @@ export default function App() {
       const { error } = await supabase
         .from('property_members')
         .update(patch)
-        .eq('id', member.id);
+        .eq('id', member.id)
+        .eq('property_id', currentProperty.id);
       if (error) throw error;
       showToast('Otorisasi anggota diperbarui.');
       loadPropertyData(currentProperty.id);
@@ -1457,11 +1530,15 @@ export default function App() {
   };
 
   const handleRemoveMember = async (member) => {
-    if (member.user_id === session.user.id) {
+    if (!session?.user?.id || member.user_id === session.user.id) {
       return showToast('Tidak bisa menghapus akun owner sendiri.', 'error');
     }
     try {
-      const { error } = await supabase.from('property_members').delete().eq('id', member.id);
+      const { error } = await supabase
+        .from('property_members')
+        .delete()
+        .eq('id', member.id)
+        .eq('property_id', currentProperty.id);
       if (error) throw error;
       showToast('Anggota dihapus dari properti.');
       loadPropertyData(currentProperty.id);
@@ -1737,16 +1814,26 @@ export default function App() {
         <ul className="divide-y divide-slate-100 text-[15px]">
           {visibleLedger.slice(0, 5).map((e) => {
             const isIncome = e.entry_type === 'rent_in' || e.entry_type === 'deposit_in';
+            const categoryLabel = e.category || e.entry_type;
             return (
               <li key={e.id} className="py-2.5 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="font-semibold text-slate-900 capitalize truncate">
-                    {e.category || e.entry_type}
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full border shrink-0 ${getCategoryBadgeStyle(
+                        categoryLabel,
+                        isIncome
+                      )}`}
+                    >
+                      {categoryLabel}
+                    </span>
+                    <span className="text-[13px] text-slate-500 truncate">
+                      {formatDate(e.entry_date)} • {getMemberLabel(e.created_by)}
+                    </span>
                   </div>
-                  <div className="text-[13px] text-slate-500 truncate">
-                    {formatDate(e.entry_date)} • Oleh {getMemberLabel(e.created_by)}
-                    {e.notes ? ` • ${e.notes}` : ''}
-                  </div>
+                  {e.notes && (
+                    <div className="text-[13px] text-slate-600 truncate mt-0.5">{e.notes}</div>
+                  )}
                 </div>
                 <div
                   className={`font-bold tabular-nums shrink-0 ${
@@ -1788,81 +1875,121 @@ export default function App() {
               </button>
             ))}
           </div>
-          <span className="text-[13px] text-slate-400">{filteredLedger.length} transaksi</span>
+          <span className="text-[13px] text-slate-400 tabular-nums">
+            {groupedHistory.shownCount}/{filteredLedger.length}
+          </span>
         </div>
       )}
 
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-2.5">
-        {filteredLedger.length === 0 ? (
-          <p className="text-[15px] text-slate-400 py-6 text-center">Belum ada transaksi.</p>
-        ) : (
-          <ul className="divide-y divide-slate-100 text-[15px]">
-            {filteredLedger.map((e) => {
-              const isIncome = e.entry_type === 'rent_in' || e.entry_type === 'deposit_in';
-              const isCreator = e.created_by === session.user.id;
-              const expired = isOlderThanOneMonth(e);
-              const editedText = getEditedLabel(e);
+      {groupedHistory.groups.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 text-center text-[15px] text-slate-400">
+          Belum ada transaksi.
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {groupedHistory.groups.map((group) => (
+            <div
+              key={group.key}
+              className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden"
+            >
+              <div className="px-4 py-2 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  {group.label}
+                </span>
+                <span className="text-xs text-slate-400">{group.items.length} item</span>
+              </div>
 
-              return (
-                <li key={e.id} className="py-3.5 space-y-1.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-900 capitalize truncate">
-                        {e.category || e.entry_type}
-                      </div>
-                      <div className="text-[13px] text-slate-500">
-                        {formatDate(e.entry_date)}
-                        {e.notes ? ` • ${e.notes}` : ''}
-                      </div>
-                    </div>
-                    <div
-                      className={`font-bold tabular-nums shrink-0 ${
-                        isIncome ? 'text-emerald-600' : 'text-rose-600'
-                      }`}
-                    >
-                      {isIncome ? '+' : '-'}
-                      {displayMoney(e.amount)}
-                    </div>
-                  </div>
+              <ul className="divide-y divide-slate-100 px-4 text-[15px]">
+                {group.items.map((e) => {
+                  const isIncome = e.entry_type === 'rent_in' || e.entry_type === 'deposit_in';
+                  const categoryLabel = e.category || e.entry_type;
+                  const isCreator = e.created_by === session.user.id;
+                  const expired = isOlderThanOneMonth(e);
+                  const editedText = getEditedLabel(e);
 
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-                    <div className="min-w-0 truncate">
-                      <span>Dibuat oleh {getMemberLabel(e.created_by)}</span>
-                      {editedText && <span className="text-amber-700"> • {editedText}</span>}
-                    </div>
-
-                    {isCreator && (
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => openEditEntryModal(e)}
-                          className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
-                          title="Edit transaksi"
+                  return (
+                    <li key={e.id} className="py-3.5 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full border shrink-0 ${getCategoryBadgeStyle(
+                                categoryLabel,
+                                isIncome
+                              )}`}
+                            >
+                              {categoryLabel}
+                            </span>
+                            <span className="text-xs text-slate-400 truncate">
+                              {formatDate(e.entry_date)}
+                            </span>
+                          </div>
+                          {e.notes && (
+                            <div className="font-semibold text-slate-900 text-[14px] break-words">
+                              {e.notes}
+                            </div>
+                          )}
+                        </div>
+                        <div
+                          className={`font-bold tabular-nums shrink-0 ${
+                            isIncome ? 'text-emerald-600' : 'text-rose-600'
+                          }`}
                         >
-                          <Icons.Edit size={15} />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={expired}
-                          onClick={() => handleDeleteLedgerEntry(e)}
-                          className="p-2 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed"
-                          title={
-                            expired
-                              ? 'Tutup buku (> 1 bulan), tidak bisa dihapus'
-                              : 'Hapus transaksi'
-                          }
-                        >
-                          <Icons.Trash2 size={15} />
-                        </button>
+                          {isIncome ? '+' : '-'}
+                          {displayMoney(e.amount)}
+                        </div>
                       </div>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
+                        <div className="min-w-0 truncate">
+                          <span>Oleh {getMemberLabel(e.created_by)}</span>
+                          {editedText && <span className="text-amber-700"> • {editedText}</span>}
+                        </div>
+
+                        {isCreator && (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditEntryModal(e)}
+                              className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+                              title="Edit transaksi"
+                            >
+                              <Icons.Edit size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={expired}
+                              onClick={() => handleDeleteLedgerEntry(e)}
+                              className="p-2 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                              title={
+                                expired
+                                  ? 'Tutup buku (> 1 bulan), tidak bisa dihapus'
+                                  : 'Hapus transaksi'
+                              }
+                            >
+                              <Icons.Trash2 size={15} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+
+          {groupedHistory.remainingCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setHistoryVisibleCount((prev) => prev + 20)}
+              className="w-full py-3 rounded-2xl border border-slate-200 bg-white text-[14px] font-bold text-slate-700 hover:bg-slate-50 transition"
+            >
+              Muat lebih banyak ({groupedHistory.remainingCount} tersisa)
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 
@@ -2026,6 +2153,12 @@ export default function App() {
 
   const isEditingBookingDatePickerOpen = datePickerOpen && datePickerTarget === 'edit';
   const roleLabel = isOwner ? 'OWNER' : isManager ? 'MANAGER' : isStaff ? 'STAFF' : 'ANGGOTA';
+  const modalBookings =
+    guestModalType === 'checked_in'
+      ? checkedInBookings
+      : guestModalType === 'confirmed'
+        ? upcomingBookings
+        : [];
 
   return (
     <div className="h-[100dvh] w-full overflow-hidden bg-slate-50 sm:bg-slate-200/70 sm:py-4 flex justify-center items-center font-sans text-slate-900">
@@ -2685,20 +2818,30 @@ export default function App() {
                         {isKostProperty ? `${units.length} kamar` : 'Full Unit'}
                       </div>
                     </div>
-                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5">
+
+                    <button
+                      type="button"
+                      onClick={() => setGuestModalType('checked_in')}
+                      className="text-left bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 hover:border-emerald-300 active:scale-[0.99] transition"
+                    >
                       <div className="text-xs text-slate-500">Sedang Menginap</div>
                       <div className="text-xl font-extrabold text-emerald-600 mt-1">
-                        {bookingSummary.checkedIn}{' '}
+                        {checkedInBookings.length}{' '}
                         <span className="text-xs font-normal text-slate-500">tamu</span>
                       </div>
-                    </div>
-                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5">
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setGuestModalType('confirmed')}
+                      className="text-left bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 hover:border-amber-300 active:scale-[0.99] transition"
+                    >
                       <div className="text-xs text-slate-500">Akan Datang</div>
                       <div className="text-xl font-extrabold text-amber-600 mt-1">
-                        {bookingSummary.upcoming}{' '}
+                        {upcomingBookings.length}{' '}
                         <span className="text-xs font-normal text-slate-500">tamu</span>
                       </div>
-                    </div>
+                    </button>
                   </div>
 
                   {recentLedgerCard}
@@ -2794,6 +2937,70 @@ export default function App() {
               </button>
             </div>
           </nav>
+        )}
+
+        {guestModalType && (
+          <div
+            className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-3"
+            onClick={() => setGuestModalType(null)}
+          >
+            <div
+              className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 max-h-[75dvh] flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-[15px] font-bold text-slate-900">
+                    {guestModalType === 'checked_in' ? 'Sedang Menginap' : 'Akan Datang'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {currentProperty?.name} • {modalBookings.length} tamu
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGuestModalType(null)}
+                  className="p-2 rounded-xl text-slate-500 hover:bg-slate-100"
+                >
+                  <Icons.X size={18} />
+                </button>
+              </div>
+
+              <div className="p-4 overflow-y-auto flex-1">
+                {modalBookings.length === 0 ? (
+                  <p className="text-[14px] text-slate-400 text-center py-6">
+                    {guestModalType === 'checked_in'
+                      ? 'Belum ada tamu yang sedang menginap.'
+                      : 'Belum ada reservasi yang akan datang.'}
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-slate-100 text-[14px]">
+                    {modalBookings.map(renderBookingRow)}
+                  </ul>
+                )}
+              </div>
+
+              <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
+                <button
+                  type="button"
+                  onClick={() => setGuestModalType(null)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-[13px] font-bold text-slate-700"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGuestModalType(null);
+                    handleSelectTab('schedule');
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-[13px] font-bold"
+                >
+                  Buka Jadwal Lengkap
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         <AirbnbDateRangePicker
