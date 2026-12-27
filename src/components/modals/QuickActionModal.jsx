@@ -33,6 +33,40 @@ export default function QuickActionModal({
 }) {
   if (!open) return null;
 
+  const currentChannel = bookingForm.channel || 'direct';
+  const isOtaChannel = !isKostProperty && (currentChannel === 'airbnb' || currentChannel === 'ota');
+  const currentScheme = isOtaChannel
+    ? 'airbnb_payout'
+    : bookingForm.paymentScheme === 'airbnb_payout'
+      ? 'cash_full'
+      : bookingForm.paymentScheme || 'cash_full';
+  const isInstallment = !isOtaChannel && currentScheme === 'installment';
+
+  const handleChannelChange = (nextChannel) => {
+    const nextIsOta = !isKostProperty && (nextChannel === 'airbnb' || nextChannel === 'ota');
+    setBookingForm((prev) => ({
+      ...prev,
+      channel: nextChannel,
+      paymentScheme: nextIsOta
+        ? 'airbnb_payout'
+        : prev.paymentScheme === 'airbnb_payout'
+          ? 'cash_full'
+          : prev.paymentScheme || 'cash_full',
+      depositAmount: nextIsOta ? '' : prev.depositAmount,
+      initialPaidAmount: nextIsOta ? '' : prev.initialPaidAmount,
+      recordInitialCash: false,
+    }));
+  };
+
+  const handlePaymentSchemeChange = (nextScheme) => {
+    setBookingForm((prev) => ({
+      ...prev,
+      paymentScheme: nextScheme,
+      recordInitialCash: false,
+      initialPaidAmount: nextScheme === 'installment' ? prev.initialPaidAmount : '',
+    }));
+  };
+
   const title = isStaff
     ? 'Catat Pengeluaran Operasional'
     : quickModalMode === 'expense'
@@ -147,7 +181,10 @@ export default function QuickActionModal({
 
             <button
               type="button"
-              onClick={() => setQuickModalMode('booking')}
+              onClick={() => {
+                setBookingForm((prev) => ({ ...prev, recordInitialCash: false }));
+                setQuickModalMode('booking');
+              }}
               className="w-full flex items-center gap-3.5 p-3.5 rounded-2xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-left transition"
             >
               <div className="w-11 h-11 rounded-xl bg-slate-200 text-slate-700 flex items-center justify-center shrink-0">
@@ -303,6 +340,28 @@ export default function QuickActionModal({
               />
             </div>
 
+            <div className={`grid grid-cols-1 ${isOtaChannel ? '' : 'sm:grid-cols-2'} gap-2.5`}>
+              <select
+                value={currentChannel}
+                onChange={(e) => handleChannelChange(e.target.value)}
+                className="border border-slate-200 bg-slate-50 rounded-xl px-3 py-3 text-[14px]"
+              >
+                <option value="direct">Sumber: Direct / WA</option>
+                <option value="airbnb">Sumber: Airbnb</option>
+                <option value="ota">Sumber: OTA Lain</option>
+              </select>
+              {!isOtaChannel && (
+                <select
+                  value={currentScheme}
+                  onChange={(e) => handlePaymentSchemeChange(e.target.value)}
+                  className="border border-slate-200 bg-slate-50 rounded-xl px-3 py-3 text-[14px]"
+                >
+                  <option value="cash_full">Skema: Cash Lunas</option>
+                  <option value="installment">Skema: DP / Cicilan</option>
+                </select>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={onOpenDatePicker}
@@ -333,24 +392,45 @@ export default function QuickActionModal({
               )}
             </button>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className={`grid grid-cols-1 ${isOtaChannel ? '' : 'sm:grid-cols-2'} gap-2.5`}>
               <input
                 type="number"
                 min="0"
                 value={bookingForm.totalAmount}
                 onChange={(e) => setBookingForm((p) => ({ ...p, totalAmount: e.target.value }))}
-                placeholder={isKostProperty ? 'Total sewa (Rp)' : 'Total menginap (Rp)'}
+                placeholder={
+                  isKostProperty
+                    ? 'Total sewa (Rp)'
+                    : isOtaChannel
+                      ? 'Total payout bersih (Rp)'
+                      : 'Total menginap (Rp)'
+                }
                 className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
               />
+              {!isOtaChannel && (
+                <input
+                  type="number"
+                  min="0"
+                  value={bookingForm.depositAmount}
+                  onChange={(e) => setBookingForm((p) => ({ ...p, depositAmount: e.target.value }))}
+                  placeholder="Deposit (Rp)"
+                  className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
+                />
+              )}
+            </div>
+
+            {isInstallment && (
               <input
                 type="number"
                 min="0"
-                value={bookingForm.depositAmount}
-                onChange={(e) => setBookingForm((p) => ({ ...p, depositAmount: e.target.value }))}
-                placeholder="Deposit (Rp)"
-                className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
+                value={bookingForm.initialPaidAmount || ''}
+                onChange={(e) =>
+                  setBookingForm((p) => ({ ...p, initialPaidAmount: e.target.value }))
+                }
+                placeholder="Nominal DP / Bayar awal (Rp)"
+                className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
               />
-            </div>
+            )}
 
             {isKostProperty && (
               <input
@@ -363,17 +443,24 @@ export default function QuickActionModal({
               />
             )}
 
-            <label className="flex items-center gap-2.5 text-[13px] text-slate-600">
-              <input
-                type="checkbox"
-                checked={bookingForm.recordInitialCash}
-                onChange={(e) =>
-                  setBookingForm((p) => ({ ...p, recordInitialCash: e.target.checked }))
-                }
-                className="w-4 h-4"
-              />
-              Catat sewa & deposit ke kas otomatis
-            </label>
+            {isOtaChannel ? (
+              <p className="text-[12px] text-sky-700 bg-sky-50 border border-sky-200 rounded-xl px-3.5 py-2.5">
+                Reservasi {currentChannel === 'airbnb' ? 'Airbnb' : 'OTA'} tanpa deposit di form;
+                dana masuk ke <b>Menunggu Cair</b> lalu konfirmasi lewat tombol <b>Cair</b>.
+              </p>
+            ) : (
+              <label className="flex items-center gap-2.5 text-[13px] text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={Boolean(bookingForm.recordInitialCash)}
+                  onChange={(e) =>
+                    setBookingForm((p) => ({ ...p, recordInitialCash: e.target.checked }))
+                  }
+                  className="w-4 h-4"
+                />
+                Catat sewa & deposit ke kas otomatis
+              </label>
+            )}
 
             <button
               disabled={isKostProperty && units.length === 0}

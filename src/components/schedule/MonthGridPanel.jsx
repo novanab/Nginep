@@ -1,6 +1,32 @@
 import { useMemo } from 'react';
 import { Icons } from '../Icons';
-import { computeWeekLayouts, formatDate, getBookingBarStyle } from '../../lib/formatters';
+import { computeWeekLayouts, formatDate } from '../../lib/formatters';
+
+function getTodayIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getBookingTone(booking, todayIso) {
+  const isPast =
+    booking?.status === 'checked_out' ||
+    (booking?.check_out && booking.check_out < todayIso);
+
+  if (isPast) {
+    return {
+      bar: 'bg-slate-200 text-slate-700 border border-slate-300/80',
+      initial: 'bg-slate-700 text-white',
+    };
+  }
+
+  return {
+    bar: 'bg-slate-900 text-white border border-slate-900',
+    initial: 'bg-emerald-300 text-slate-950',
+  };
+}
 
 export default function MonthGridPanel({
   meta,
@@ -12,10 +38,25 @@ export default function MonthGridPanel({
   onPrevMonth,
   onNextMonth,
 }) {
+  const todayIso = useMemo(() => getTodayIso(), []);
+
   const layouts = useMemo(
     () => computeWeekLayouts(meta.weeks, filteredCalendarBookings),
     [meta.weeks, filteredCalendarBookings]
   );
+
+  const firstSeenWeekByBookingId = useMemo(() => {
+    const map = new Map();
+    layouts.forEach(({ segments }, wIdx) => {
+      segments.forEach((seg) => {
+        const id = seg.booking?.id;
+        if (id && !map.has(id)) {
+          map.set(id, wIdx);
+        }
+      });
+    });
+    return map;
+  }, [layouts]);
 
   return (
     <div className="w-1/3 shrink-0 space-y-2.5">
@@ -73,11 +114,16 @@ export default function MonthGridPanel({
                       />
                     );
                   }
+
+                  const isToday = cell.iso === todayIso;
                   const isSelected = selectedCalendarDate === cell.iso;
                   const extraCount = overflowCounts[cIdx] || 0;
-                  const isCheckoutDay = filteredCalendarBookings.some(
-                    (b) => b.check_out === cell.iso
-                  );
+
+                  const dayBadgeClass = isSelected
+                    ? 'bg-slate-900 text-white'
+                    : isToday
+                      ? 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300/80'
+                      : 'text-slate-700';
 
                   return (
                     <button
@@ -86,25 +132,18 @@ export default function MonthGridPanel({
                       onClick={() => onSelectDate(cell.iso)}
                       className={`h-16 pt-1.5 px-1 flex flex-col items-center justify-between border-r last:border-r-0 border-slate-100/70 transition ${
                         isSelected
-                          ? 'bg-amber-50/90 ring-1 ring-inset ring-slate-900/30'
-                          : 'hover:bg-slate-100/60'
+                          ? 'bg-slate-100/90 ring-1 ring-inset ring-slate-900/30'
+                          : isToday
+                            ? 'bg-emerald-50/40 hover:bg-emerald-50/70'
+                            : 'hover:bg-slate-100/60'
                       }`}
                     >
-                      <div className="flex items-center gap-1">
-                        <span
-                          className={`text-[12px] font-bold leading-none px-1.5 py-0.5 rounded-full ${
-                            isSelected ? 'bg-slate-900 text-white' : 'text-slate-700'
-                          }`}
-                        >
-                          {cell.day}
-                        </span>
-                        {isCheckoutDay && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-amber-500"
-                            title="Ada check-out"
-                          />
-                        )}
-                      </div>
+                      <span
+                        className={`text-[12px] font-bold leading-none px-1.5 py-0.5 rounded-full ${dayBadgeClass}`}
+                      >
+                        {cell.day}
+                      </span>
+
                       {extraCount > 0 && (
                         <span className="text-[10px] font-bold text-slate-600 bg-slate-200/80 rounded-full px-1.5 leading-tight mb-0.5">
                           +{extraCount}
@@ -121,11 +160,14 @@ export default function MonthGridPanel({
                   style={{ height: barAreaHeight }}
                 >
                   {segments.map((seg) => {
-                    const style = getBookingBarStyle(seg.booking.status);
+                    const tone = getBookingTone(seg.booking, todayIso);
                     const initial = (seg.booking.guest_name || '?').trim().charAt(0).toUpperCase();
                     const leftPct = (seg.startFrac / 7) * 100;
                     const widthPct = (seg.spanFrac / 7) * 100;
                     const topPx = seg.lane * 28;
+                    const isFirstWeekOfBooking =
+                      firstSeenWeekByBookingId.get(seg.booking?.id) === wIdx;
+                    const showLabel = isFirstWeekOfBooking && !seg.isCheckoutOnlyPiece;
 
                     return (
                       <button
@@ -145,21 +187,21 @@ export default function MonthGridPanel({
                           top: `${topPx}px`,
                         }}
                         className={`pointer-events-auto absolute h-6 flex items-center gap-1 px-1.5 text-[11px] font-bold shadow-xs transition active:scale-[0.98] overflow-hidden ${
-                          style.bar
+                          tone.bar
                         } ${seg.isActualCheckIn ? 'rounded-l-full' : 'rounded-l-sm'} ${
                           seg.isActualCheckOut ? 'rounded-r-full' : 'rounded-r-sm'
                         }`}
                         title={`${seg.booking.guest_name} (${formatDate(seg.booking.check_in)} → ${formatDate(seg.booking.check_out)})`}
                       >
-                        <span
-                          className={`w-4 h-4 rounded-full text-[9px] font-extrabold flex items-center justify-center shrink-0 ${style.badge}`}
-                        >
-                          {initial}
-                        </span>
-                        {seg.isCheckoutOnlyPiece ? (
-                          <span className="text-[10px] leading-none opacity-85 shrink-0">↗</span>
-                        ) : (
-                          <span className="truncate">{seg.booking.guest_name}</span>
+                        {showLabel && (
+                          <>
+                            <span
+                              className={`w-4 h-4 rounded-full text-[9px] font-extrabold flex items-center justify-center shrink-0 ${tone.initial}`}
+                            >
+                              {initial}
+                            </span>
+                            <span className="truncate">{seg.booking.guest_name}</span>
+                          </>
                         )}
                       </button>
                     );

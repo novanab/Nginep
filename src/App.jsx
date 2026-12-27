@@ -17,7 +17,10 @@ import BookingEditModal from './components/modals/BookingEditModal';
 import BookingPaymentModal from './components/modals/BookingPaymentModal';
 import LedgerEntryEditModal from './components/modals/LedgerEntryEditModal';
 import BudgetTab from './components/workspace/BudgetTab';
+import StaffOverviewTab from './components/workspace/StaffOverviewTab';
 import AccountProfilePage from './components/workspace/AccountProfilePage';
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
 function getDayGroupLabel(dateStr, todayIso) {
   if (!dateStr) return 'Tanpa tanggal';
@@ -49,12 +52,19 @@ function hasRecoveryUrlHint() {
   return hash.includes('type=recovery') || search.includes('type=recovery');
 }
 
+function formatCompactRp(n) {
+  const num = Number(n || 0);
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}jt`;
+  if (num >= 1_000) return `${Math.round(num / 1_000)}rb`;
+  return String(num);
+}
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
 
-  // Auth form & recovery
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register' | 'forgot'
+  const [authMode, setAuthMode] = useState('login');
   const [isRecoveryMode, setIsRecoveryMode] = useState(() => hasRecoveryUrlHint());
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -67,13 +77,14 @@ export default function App() {
   const accountMenuRef = useRef(null);
   const mainScrollRef = useRef(null);
   const touchStartYRef = useRef(null);
-  const calSwipeRef = useRef({ x: 0, y: 0, active: false, locked: false });
-  const calRafRef = useRef(null);
-  const calCommitTimerRef = useRef(null);
-  const calTrackWidthRef = useRef(0);
-  const calContainerRef = useRef(null);
 
-  // Layout & navigation
+  // Refs untuk smooth swipe kalender tanpa re-render per piksel
+  const calContainerRef = useRef(null);
+  const calTrackRef = useRef(null);
+  const calSwipeRef = useRef({ x: 0, y: 0, active: false, locked: false, width: 360 });
+  const calAnimatingRef = useRef(false);
+  const calFallbackTimerRef = useRef(null);
+
   const [activeTab, setActiveTab] = useState('overview');
   const [historyFilter, setHistoryFilter] = useState('all');
   const [historyVisibleCount, setHistoryVisibleCount] = useState(20);
@@ -98,11 +109,7 @@ export default function App() {
     }
   });
 
-  // Jadwal Kalender Airbnb
   const [calendarMonthOffset, setCalendarMonthOffset] = useState(0);
-  const [calendarSwipeOffset, setCalendarSwipeOffset] = useState(0);
-  const [isCalendarDragging, setIsCalendarDragging] = useState(false);
-  const [calendarCommitDir, setCalendarCommitDir] = useState(0);
   const [calendarUnitFilter, setCalendarUnitFilter] = useState('all');
   const [selectedCalendarDate, setSelectedCalendarDate] = useState('');
   const [editingBooking, setEditingBooking] = useState(null);
@@ -115,7 +122,6 @@ export default function App() {
   });
   const [savingBooking, setSavingBooking] = useState(false);
 
-  // Modal Catat Pembayaran / Konfirmasi Payout
   const [payingBooking, setPayingBooking] = useState(null);
   const [paymentForm, setPaymentForm] = useState({
     kind: 'rent',
@@ -125,7 +131,6 @@ export default function App() {
   });
   const [savingPayment, setSavingPayment] = useState(false);
 
-  // Data
   const [memberships, setMemberships] = useState([]);
   const [propertyMembers, setPropertyMembers] = useState([]);
   const [profilesMap, setProfilesMap] = useState({});
@@ -138,7 +143,6 @@ export default function App() {
   const [budgets, setBudgets] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  // Edit transaksi ledger
   const [editingEntry, setEditingEntry] = useState(null);
   const [editEntryForm, setEditEntryForm] = useState({
     amount: '',
@@ -148,13 +152,11 @@ export default function App() {
   });
   const [savingEntry, setSavingEntry] = useState(false);
 
-  // Forms: Properti baru & edit
   const [propName, setPropName] = useState('');
   const [propType, setPropType] = useState('kost');
   const [editingPropId, setEditingPropId] = useState(null);
   const [editingPropName, setEditingPropName] = useState('');
 
-  // Forms: Kamar Kost (CRUD)
   const [newUnitName, setNewUnitName] = useState('');
   const [newUnitRate, setNewUnitRate] = useState('');
   const [newUnitBillingDay, setNewUnitBillingDay] = useState('1');
@@ -163,7 +165,6 @@ export default function App() {
   const [editUnitRate, setEditUnitRate] = useState('');
   const [editUnitBillingDay, setEditUnitBillingDay] = useState('1');
 
-  // Forms: Reservasi / Penghuni
   const [bookingForm, setBookingForm] = useState({
     unitId: '',
     guestName: '',
@@ -173,20 +174,18 @@ export default function App() {
     billingMonths: '1',
     totalAmount: '',
     depositAmount: '',
-    recordInitialCash: true,
+    recordInitialCash: false,
     channel: 'direct',
     paymentScheme: 'cash_full',
     initialPaidAmount: '',
   });
 
-  // Forms: Pengeluaran Staff
   const [staffExpForm, setStaffExpForm] = useState({
     amount: '',
     category: 'listrik',
     notes: '',
   });
 
-  // Forms: Pengeluaran Operasional Owner/Manager
   const [opExpForm, setOpExpForm] = useState({
     amount: '',
     category: 'laundry',
@@ -195,7 +194,6 @@ export default function App() {
     notes: '',
   });
 
-  // Forms: Gaji Staff (khusus Owner)
   const [salaryForm, setSalaryForm] = useState({
     staffId: '',
     amount: '',
@@ -203,7 +201,6 @@ export default function App() {
     notes: '',
   });
 
-  // Forms: Top-up Budget
   const [topUpForm, setTopUpForm] = useState({
     staffId: '',
     amount: '',
@@ -211,14 +208,12 @@ export default function App() {
     ignoreCarryover: false,
   });
 
-  // Forms: Kelola Tim
   const [memberUserId, setMemberUserId] = useState('');
   const [memberRole, setMemberRole] = useState('staff');
   const [memberCanViewLedger, setMemberCanViewLedger] = useState(false);
   const [memberCanManageLedger, setMemberCanManageLedger] = useState(false);
   const [memberCanEditRates, setMemberCanEditRates] = useState(false);
 
-  // Forms: Pengaturan Akun
   const [profileFullName, setProfileFullName] = useState('');
   const [profilePhone, setProfilePhone] = useState('');
   const [accountEmail, setAccountEmail] = useState('');
@@ -249,20 +244,27 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => setToast(null), 3500);
   }, []);
 
-  const setSmoothSwipeOffset = useCallback((val) => {
-    if (calRafRef.current) cancelAnimationFrame(calRafRef.current);
-    calRafRef.current = requestAnimationFrame(() => {
-      setCalendarSwipeOffset(val);
-    });
+  const applyTrackTransform = useCallback((offsetPx, withTransition) => {
+    const el = calTrackRef.current;
+    if (!el) return;
+    el.style.transition = withTransition
+      ? 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)'
+      : 'none';
+    el.style.transform = `translate3d(calc(-33.333333% + ${offsetPx}px), 0, 0)`;
   }, []);
 
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      if (calRafRef.current) cancelAnimationFrame(calRafRef.current);
-      if (calCommitTimerRef.current) clearTimeout(calCommitTimerRef.current);
+      if (calFallbackTimerRef.current) clearTimeout(calFallbackTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (activeTab === 'schedule') {
+      applyTrackTransform(0, false);
+    }
+  }, [activeTab, calendarMonthOffset, applyTrackTransform]);
 
   useEffect(() => {
     if (!manageMenuOpen && !accountMenuOpen) return;
@@ -808,73 +810,79 @@ export default function App() {
 
   const commitMonthStep = useCallback(
     (dir) => {
-      if (calendarCommitDir !== 0) return;
+      const el = calTrackRef.current;
+      if (!el || calAnimatingRef.current) return;
       const width = calContainerRef.current?.clientWidth || 360;
-      calTrackWidthRef.current = width;
-      setIsCalendarDragging(false);
-      setCalendarCommitDir(dir);
-      setSmoothSwipeOffset(-dir * width);
+      calAnimatingRef.current = true;
 
-      if (calCommitTimerRef.current) clearTimeout(calCommitTimerRef.current);
-      calCommitTimerRef.current = window.setTimeout(() => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        el.removeEventListener('transitionend', onEnd);
+        if (calFallbackTimerRef.current) clearTimeout(calFallbackTimerRef.current);
         setCalendarMonthOffset((prev) => prev + dir);
         setSelectedCalendarDate('');
-        setIsCalendarDragging(true);
-        setCalendarSwipeOffset(0);
-        setCalendarCommitDir(0);
-        requestAnimationFrame(() => setIsCalendarDragging(false));
-      }, 240);
+        calAnimatingRef.current = false;
+      };
+      const onEnd = (e) => {
+        if (e.target === el && e.propertyName === 'transform') finish();
+      };
+
+      el.addEventListener('transitionend', onEnd);
+      calFallbackTimerRef.current = window.setTimeout(finish, 260);
+      applyTrackTransform(-dir * width, true);
     },
-    [calendarCommitDir, setSmoothSwipeOffset]
+    [applyTrackTransform]
   );
 
   const handleCalendarTouchStart = (e) => {
-    if (calendarCommitDir !== 0) return;
+    if (calAnimatingRef.current) return;
     const t = e.touches[0];
-    calTrackWidthRef.current = calContainerRef.current?.clientWidth || 360;
-    calSwipeRef.current = { x: t.clientX, y: t.clientY, active: true, locked: false };
-    setIsCalendarDragging(true);
+    calSwipeRef.current = {
+      x: t.clientX,
+      y: t.clientY,
+      active: true,
+      locked: false,
+      width: calContainerRef.current?.clientWidth || 360,
+    };
+    applyTrackTransform(0, false);
     setPullDistance(0);
   };
 
   const handleCalendarTouchMove = (e) => {
-    if (!calSwipeRef.current.active) return;
+    if (!calSwipeRef.current.active || calAnimatingRef.current) return;
     const t = e.touches[0];
     const dx = t.clientX - calSwipeRef.current.x;
     const dy = t.clientY - calSwipeRef.current.y;
 
-    if (!calSwipeRef.current.locked && Math.hypot(dx, dy) > 10) {
+    if (!calSwipeRef.current.locked && Math.hypot(dx, dy) > 8) {
       calSwipeRef.current.locked = Math.abs(dx) > Math.abs(dy) * 1.15;
       if (!calSwipeRef.current.locked) {
         calSwipeRef.current.active = false;
-        setIsCalendarDragging(false);
         return;
       }
     }
 
     if (calSwipeRef.current.locked) {
-      const maxOffset = calTrackWidthRef.current * 0.95;
+      const maxOffset = calSwipeRef.current.width * 0.92;
       const clamped = Math.max(-maxOffset, Math.min(maxOffset, dx));
-      setSmoothSwipeOffset(clamped);
+      applyTrackTransform(clamped, false);
     }
   };
 
   const handleCalendarTouchEnd = (e) => {
-    if (!calSwipeRef.current.active) {
-      setIsCalendarDragging(false);
-      return;
-    }
+    if (!calSwipeRef.current.active || calAnimatingRef.current) return;
     const t = e.changedTouches[0];
     const dx = t.clientX - calSwipeRef.current.x;
-    const width = calTrackWidthRef.current || 360;
+    const { width, locked } = calSwipeRef.current;
     calSwipeRef.current.active = false;
-    setIsCalendarDragging(false);
 
-    const threshold = Math.min(90, width * 0.24);
-    if (calSwipeRef.current.locked && Math.abs(dx) >= threshold) {
+    const threshold = Math.min(85, width * 0.22);
+    if (locked && Math.abs(dx) >= threshold) {
       commitMonthStep(dx < 0 ? 1 : -1);
     } else {
-      setSmoothSwipeOffset(0);
+      applyTrackTransform(0, true);
     }
   };
 
@@ -1155,6 +1163,65 @@ export default function App() {
     };
   }, [bookings, getBookingPaymentSummary]);
 
+  // Data diagram batang 5 bulan (2 bulan lalu, bulan ini, 2 bulan ke depan)
+  const revenueChartData = useMemo(() => {
+    const now = new Date();
+    const baseYear = now.getFullYear();
+    const baseMonth = now.getMonth();
+    const months = [];
+    const byKey = {};
+
+    for (let offset = -2; offset <= 2; offset += 1) {
+      const d = new Date(baseYear, baseMonth + offset, 1);
+      const y = d.getFullYear();
+      const m = d.getMonth();
+      const key = `${y}-${String(m + 1).padStart(2, '0')}`;
+      const row = {
+        key,
+        label: SHORT_MONTHS[m],
+        isCurrent: offset === 0,
+        cashIn: 0,
+        pendingOta: 0,
+        upcoming: 0,
+      };
+      months.push(row);
+      byKey[key] = row;
+    }
+
+    ledger.forEach((e) => {
+      if (e.entry_type !== 'rent_in' && e.entry_type !== 'deposit_in') return;
+      const km = getYearMonthKey(e.entry_date || e.created_at);
+      if (km?.monthKey && byKey[km.monthKey]) {
+        byKey[km.monthKey].cashIn += Number(e.amount || 0);
+      }
+    });
+
+    bookings.forEach((b) => {
+      if (b.status === 'cancelled') return;
+      const summary = getBookingPaymentSummary(b);
+      if (summary.remaining <= 0) return;
+      const refDate =
+        b.payment_scheme === 'airbnb_payout' && b.expected_payout_date
+          ? b.expected_payout_date
+          : b.check_in;
+      const km = getYearMonthKey(refDate);
+      if (km?.monthKey && byKey[km.monthKey]) {
+        if (b.payment_scheme === 'airbnb_payout' || b.payment_status === 'pending_payout') {
+          byKey[km.monthKey].pendingOta += summary.remaining;
+        } else {
+          byKey[km.monthKey].upcoming += summary.remaining;
+        }
+      }
+    });
+
+    const maxTotal = Math.max(
+      1,
+      ...months.map((m) => m.cashIn + m.pendingOta + m.upcoming)
+    );
+    const hasAnyValue = months.some((m) => m.cashIn + m.pendingOta + m.upcoming > 0);
+    return { months, maxTotal, hasAnyValue };
+  }, [ledger, bookings, getBookingPaymentSummary]);
+
   const visibleLedger = useMemo(
     () => (isStaff ? ownStaffLedger : ledger),
     [isStaff, ownStaffLedger, ledger]
@@ -1254,9 +1321,10 @@ export default function App() {
       ? bookings.find((b) => b.id === entry.booking_id) || null
       : null;
 
-    const linkWarning =
-      linkedPayments.length > 0 || linkedBooking
-        ? '\nCatatan: riwayat reservasi tetap disimpan; pembayaran terkait akan direset ke pending/cancelled dan status lunas disinkronkan ulang.'
+    const linkWarning = linkedBooking
+      ? '\nCatatan: reservasi terkait akan otomatis dibatalkan (cancelled) agar tidak muncul di kalender.'
+      : linkedPayments.length > 0
+        ? '\nCatatan: pembayaran terkait akan direset ke pending/cancelled.'
         : '';
 
     const ok = window.confirm(
@@ -1266,13 +1334,12 @@ export default function App() {
 
     try {
       if (linkedPayments.length > 0) {
-        const nextPaymentStatus = linkedBooking?.status === 'cancelled' ? 'cancelled' : 'pending';
         const { error: bpErr } = await supabase
           .from('booking_payments')
           .update({
             ledger_entry_id: null,
             paid_at: null,
-            status: nextPaymentStatus,
+            status: 'cancelled',
           })
           .eq('ledger_entry_id', entry.id)
           .eq('property_id', currentProperty.id);
@@ -1286,36 +1353,98 @@ export default function App() {
         .eq('created_by', session.user.id);
       if (error) throw error;
 
-      if (linkedBooking && linkedBooking.status !== 'cancelled') {
-        const remainingPayments = bookingPayments.filter(
-          (p) =>
-            p.booking_id === linkedBooking.id &&
-            p.ledger_entry_id !== entry.id &&
-            p.status === 'paid' &&
-            (p.kind === 'rent' || p.kind === 'payout')
-        );
-        const remainingPaid = remainingPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
-        const total = Number(linkedBooking.total_amount || 0);
-        const nextBookingPaymentStatus =
-          linkedBooking.payment_scheme === 'airbnb_payout' && remainingPaid === 0
-            ? 'pending_payout'
-            : remainingPaid >= total && total > 0
-              ? 'paid'
-              : remainingPaid > 0
-                ? 'partial'
-                : 'unpaid';
-
+      if (linkedBooking) {
         await supabase
+          .from('booking_payments')
+          .update({ status: 'cancelled' })
+          .eq('booking_id', linkedBooking.id)
+          .eq('property_id', currentProperty.id)
+          .eq('status', 'pending');
+
+        const { error: bErr } = await supabase
           .from('bookings')
-          .update({ payment_status: nextBookingPaymentStatus })
+          .update({
+            status: 'cancelled',
+            payment_status: 'cancelled',
+          })
           .eq('id', linkedBooking.id)
           .eq('property_id', currentProperty.id);
+        if (bErr) throw bErr;
       }
 
-      showToast('Transaksi dihapus & status pembayaran disinkronkan.');
+      showToast(
+        linkedBooking
+          ? 'Transaksi dihapus & reservasi otomatis dibatalkan.'
+          : 'Transaksi dihapus.'
+      );
       await loadPropertyData(currentProperty.id);
     } catch (err) {
       showToast(`Gagal menghapus transaksi: ${err.message}`, 'error');
+    }
+  };
+
+  const handleSaveEditedTopUp = async (budgetRow, patch) => {
+    if (!currentProperty || !canManageBudget || !budgetRow?.id) {
+      return showToast('Tidak ada izin mengubah top-up.', 'error');
+    }
+    const nextAmount = Number(patch.allocated_amount);
+    if (!(nextAmount > 0)) {
+      return showToast('Nominal top-up harus lebih dari 0.', 'error');
+    }
+    try {
+      const { error } = await supabase
+        .from('staff_budgets')
+        .update({
+          allocated_amount: nextAmount,
+          period_start: patch.period_start || budgetRow.period_start,
+          notes: String(patch.notes || '').trim(),
+        })
+        .eq('id', budgetRow.id)
+        .eq('property_id', currentProperty.id);
+      if (error) throw error;
+      showToast('Top-up berhasil diperbarui.');
+      await loadPropertyData(currentProperty.id);
+    } catch (err) {
+      showToast(`Gagal memperbarui top-up: ${err.message}`, 'error');
+    }
+  };
+
+  const handleDeleteTopUp = async (budgetRow) => {
+    if (!currentProperty || !canManageBudget || !budgetRow?.id) {
+      return showToast('Tidak ada izin menghapus top-up.', 'error');
+    }
+    const linkedExpenses = ledger.filter((e) => e.budget_id === budgetRow.id);
+    const warning =
+      linkedExpenses.length > 0
+        ? `\nPeringatan: ada ${linkedExpenses.length} pengeluaran yang terhubung ke batch ini (akan dilepas tautannya).`
+        : '';
+
+    const ok = window.confirm(
+      `Hapus top-up ${formatRupiah(budgetRow.allocated_amount)} untuk ${getMemberLabel(budgetRow.user_id)}?${warning}`
+    );
+    if (!ok) return;
+
+    try {
+      if (linkedExpenses.length > 0) {
+        const { error: unlinkErr } = await supabase
+          .from('ledger_entries')
+          .update({ budget_id: null })
+          .eq('budget_id', budgetRow.id)
+          .eq('property_id', currentProperty.id);
+        if (unlinkErr) throw unlinkErr;
+      }
+
+      const { error } = await supabase
+        .from('staff_budgets')
+        .delete()
+        .eq('id', budgetRow.id)
+        .eq('property_id', currentProperty.id);
+      if (error) throw error;
+
+      showToast('Top-up berhasil dihapus.');
+      await loadPropertyData(currentProperty.id);
+    } catch (err) {
+      showToast(`Gagal menghapus top-up: ${err.message}`, 'error');
     }
   };
 
@@ -1636,9 +1765,10 @@ export default function App() {
       const unit = units.find((u) => u.id === targetUnitId);
       const months = isKostProperty ? Math.max(1, Number(bookingForm.billingMonths) || 1) : 1;
       const total = Number(bookingForm.totalAmount) || Number(unit?.base_rate || 0) * months;
-      const deposit = Number(bookingForm.depositAmount) || 0;
-      const scheme = bookingForm.paymentScheme || 'cash_full';
       const channel = bookingForm.channel || 'direct';
+      const isOtaChannel = !isKostProperty && (channel === 'airbnb' || channel === 'ota');
+      const scheme = isOtaChannel ? 'airbnb_payout' : bookingForm.paymentScheme || 'cash_full';
+      const deposit = isOtaChannel ? 0 : Number(bookingForm.depositAmount) || 0;
 
       const overlap =
         targetUnitId &&
@@ -1653,13 +1783,12 @@ export default function App() {
         return showToast('Tanggal bentrok dengan reservasi aktif pada unit ini.', 'error');
       }
 
-      const initialPaid =
-        scheme === 'cash_full'
-          ? bookingForm.recordInitialCash
-            ? total
-            : 0
+      const initialPaid = !bookingForm.recordInitialCash
+        ? 0
+        : scheme === 'cash_full'
+          ? total
           : scheme === 'installment'
-            ? Math.max(0, Number(bookingForm.initialPaidAmount || 0))
+            ? Math.min(total || Infinity, Math.max(0, Number(bookingForm.initialPaidAmount || 0)))
             : 0;
 
       const paymentStatus =
@@ -1785,6 +1914,7 @@ export default function App() {
         totalAmount: '',
         depositAmount: '',
         initialPaidAmount: '',
+        recordInitialCash: false,
       }));
       setShowQuickModal(false);
       showToast(isKostProperty ? 'Penghuni kost tersimpan.' : 'Reservasi vila tersimpan.');
@@ -2186,11 +2316,12 @@ export default function App() {
     return null;
   };
 
-  const renderBookingRow = (b) => {
+  const renderBookingRow = (b, compact = false) => {
     const unit = units.find((u) => u.id === b.unit_id);
     const label = isKostProperty ? unit?.name || 'Kamar' : currentProperty?.name || 'Vila';
     const summary = getBookingPaymentSummary(b);
     const isHighlighted =
+      !compact &&
       selectedCalendarDate &&
       selectedCalendarDate >= b.check_in &&
       selectedCalendarDate <= b.check_out;
@@ -2222,55 +2353,140 @@ export default function App() {
             </div>
           )}
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {canEditBookings ? (
-            <>
-              {!summary.isPaid && b.status !== 'cancelled' && (
+        {!compact && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {canEditBookings ? (
+              <>
+                {!summary.isPaid && b.status !== 'cancelled' && (
+                  <button
+                    type="button"
+                    onClick={() => openPaymentModal(b)}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 text-xs font-bold"
+                    title="Catat pembayaran / konfirmasi payout"
+                  >
+                    {b.payment_status === 'pending_payout' ? 'Cair' : '+ Bayar'}
+                  </button>
+                )}
+                {b.status === 'confirmed' && (
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateBookingStatus(b.id, 'checked_in')}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                  >
+                    Check-In
+                  </button>
+                )}
+                {b.status === 'checked_in' && (
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateBookingStatus(b.id, 'checked_out')}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold"
+                  >
+                    Check-Out
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => openPaymentModal(b)}
-                  className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 text-xs font-bold"
-                  title="Catat pembayaran / konfirmasi payout"
+                  onClick={() => openEditBookingModal(b)}
+                  className="p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+                  title="Edit reservasi"
                 >
-                  {b.payment_status === 'pending_payout' ? 'Cair' : '+ Bayar'}
+                  <Icons.Edit size={15} />
                 </button>
-              )}
-              {b.status === 'confirmed' && (
-                <button
-                  type="button"
-                  onClick={() => handleUpdateBookingStatus(b.id, 'checked_in')}
-                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
-                >
-                  Check-In
-                </button>
-              )}
-              {b.status === 'checked_in' && (
-                <button
-                  type="button"
-                  onClick={() => handleUpdateBookingStatus(b.id, 'checked_out')}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold"
-                >
-                  Check-Out
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => openEditBookingModal(b)}
-                className="p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
-                title="Edit reservasi"
-              >
-                <Icons.Edit size={15} />
-              </button>
-            </>
-          ) : (
-            <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-medium">
-              {b.status}
-            </span>
-          )}
-        </div>
+              </>
+            ) : (
+              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-xs font-medium">
+                {b.status}
+              </span>
+            )}
+          </div>
+        )}
       </li>
     );
   };
+
+  const revenueChartCard = (
+    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h2 className="text-[15px] font-bold text-slate-800">Penghasilan & Upcoming Revenue</h2>
+          <p className="text-[11px] text-slate-400 mt-0.5">5 bulan (kas masuk vs estimasi reservasi)</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => handleSelectTab('schedule')}
+          className="text-[12px] font-semibold text-amber-700 hover:underline shrink-0"
+        >
+          Jadwal →
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
+          Kas Masuk
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-sky-400" />
+          Menunggu Cair
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-amber-400" />
+          Upcoming
+        </span>
+      </div>
+
+      <div className="pt-2 grid grid-cols-5 gap-2 items-end h-32 border-b border-slate-100 pb-2">
+        {revenueChartData.months.map((m) => {
+          const total = m.cashIn + m.pendingOta + m.upcoming;
+          const totalPct = Math.round((total / revenueChartData.maxTotal) * 100);
+          const cashPct = total > 0 ? (m.cashIn / total) * 100 : 0;
+          const otaPct = total > 0 ? (m.pendingOta / total) * 100 : 0;
+          const upPct = total > 0 ? (m.upcoming / total) * 100 : 0;
+
+          return (
+            <div key={m.key} className="flex flex-col items-center justify-end h-full gap-1 min-w-0">
+              <div className="text-[10px] font-bold text-slate-500 tabular-nums truncate w-full text-center">
+                {total > 0 ? (hideAmounts ? '•••' : formatCompactRp(total)) : '-'}
+              </div>
+              <div className="w-full flex-1 flex items-end justify-center">
+                <div
+                  style={{ height: total > 0 ? `${Math.max(8, totalPct)}%` : '3px' }}
+                  className="w-7 sm:w-8 rounded-t-lg overflow-hidden flex flex-col-reverse transition-all duration-300 bg-slate-100"
+                >
+                  {m.cashIn > 0 && (
+                    <div
+                      style={{ height: `${cashPct}%` }}
+                      className="w-full bg-emerald-500"
+                    />
+                  )}
+                  {m.pendingOta > 0 && (
+                    <div
+                      style={{ height: `${otaPct}%` }}
+                      className="w-full bg-sky-400"
+                    />
+                  )}
+                  {m.upcoming > 0 && (
+                    <div
+                      style={{ height: `${upPct}%` }}
+                      className="w-full bg-amber-400"
+                    />
+                  )}
+                </div>
+              </div>
+              <div
+                className={`text-[11px] font-bold ${
+                  m.isCurrent ? 'text-slate-900' : 'text-slate-400'
+                }`}
+              >
+                {m.label}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 
   const scheduleCalendarContent = (
     <div className="space-y-4">
@@ -2279,7 +2495,7 @@ export default function App() {
         onTouchStart={handleCalendarTouchStart}
         onTouchMove={handleCalendarTouchMove}
         onTouchEnd={handleCalendarTouchEnd}
-        className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 space-y-3 touch-pan-y select-none overflow-hidden"
+        className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 space-y-3 touch-pan-y overscroll-x-contain select-none overflow-hidden"
       >
         {isKostProperty && units.length > 0 && (
           <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -2309,9 +2525,9 @@ export default function App() {
 
         <div className="overflow-hidden">
           <div
+            ref={calTrackRef}
             style={{
-              transform: `translate3d(calc(-33.333333% + ${calendarSwipeOffset}px), 0, 0)`,
-              transition: isCalendarDragging ? 'none' : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+              transform: 'translate3d(-33.333333%, 0, 0)',
               willChange: 'transform',
             }}
             className="flex w-[300%]"
@@ -2361,7 +2577,7 @@ export default function App() {
           </p>
         ) : (
           <ul className="divide-y divide-slate-100 text-[15px]">
-            {displayedMonthBookings.map(renderBookingRow)}
+            {displayedMonthBookings.map((b) => renderBookingRow(b, false))}
           </ul>
         )}
       </div>
@@ -3248,55 +3464,24 @@ export default function App() {
             </div>
           )}
 
-          {/* WORKSPACE STAFF */}
           {!accountPageOpen && currentProperty && isStaff && !manageMode && (
             <>
               {activeTab === 'overview' && (
-                <div className="space-y-4">
-                  <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-lg space-y-3">
-                    <div>
-                      <div className="text-[13px] text-slate-400">Kas Total ({currentProperty.name})</div>
-                      <div className="text-3xl font-extrabold tracking-tight mt-1">
-                        {displayMoney(staffBudgetSummary.cumulativeCash)}
-                      </div>
-                      <div className="text-[13px] text-slate-400 mt-1.5">
-                        Total top-up: {displayMoney(staffBudgetSummary.totalAllocated)} •{' '}
-                        <span className="text-amber-400">
-                          Bulan ini: {displayMoney(staffBudgetSummary.monthlySpent)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {staffBudgetSummary.level === 'over' && (
-                    <div className="text-[13px] bg-rose-50 text-rose-700 border border-rose-200 p-3.5 rounded-2xl">
-                      Peringatan: kas total minus ({formatRupiah(Math.abs(staffBudgetSummary.cumulativeCash))}).
-                      Anda tetap bisa mencatat pengeluaran.
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4">
-                      <div className="text-[13px] text-slate-500">
-                        Pengeluaran Tahun {staffBudgetSummary.currentYear}
-                      </div>
-                      <div className="text-lg font-extrabold text-slate-900 mt-1">
-                        {displayMoney(staffBudgetSummary.yearlySpent)}
-                      </div>
-                    </div>
-                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4">
-                      <div className="text-[13px] text-slate-500">Seluruh Pengeluaran Dikelola</div>
-                      <div className="text-lg font-extrabold text-slate-900 mt-1">
-                        {displayMoney(staffBudgetSummary.totalSpent)}
-                      </div>
-                      <div className="text-xs text-slate-400 mt-0.5">
-                        {staffBudgetSummary.expenseCount} transaksi
-                      </div>
-                    </div>
-                  </div>
-
-                  {recentLedgerCard}
-                </div>
+                <StaffOverviewTab
+                  propertyName={currentProperty.name}
+                  displayMoney={displayMoney}
+                  hideAmounts={hideAmounts}
+                  staffBudgetSummary={staffBudgetSummary}
+                  ownStaffBudgets={ownStaffBudgets}
+                  ownStaffLedger={ownStaffLedger}
+                  bookings={bookings}
+                  getMemberLabel={getMemberLabel}
+                  onSelectTab={handleSelectTab}
+                  onOpenStaffExpense={() => {
+                    setQuickModalMode('expense');
+                    setShowQuickModal(true);
+                  }}
+                />
               )}
 
               {activeTab === 'budget' && (
@@ -3336,7 +3521,6 @@ export default function App() {
             </>
           )}
 
-          {/* WORKSPACE OWNER / MANAGER */}
           {!accountPageOpen && currentProperty && !isStaff && !manageMode && (
             <>
               {activeTab === 'overview' && (
@@ -3433,6 +3617,7 @@ export default function App() {
                     </button>
                   </div>
 
+                  {revenueChartCard}
                   {recentLedgerCard}
                 </>
               )}
@@ -3457,6 +3642,8 @@ export default function App() {
                   topUpHistoryFilter={topUpHistoryFilter}
                   setTopUpHistoryFilter={setTopUpHistoryFilter}
                   filteredTopUpHistory={filteredTopUpHistory}
+                  onEditTopUp={handleSaveEditedTopUp}
+                  onDeleteTopUp={handleDeleteTopUp}
                 />
               )}
             </>
@@ -3564,7 +3751,7 @@ export default function App() {
                   </p>
                 ) : (
                   <ul className="divide-y divide-slate-100 text-[14px]">
-                    {modalBookings.map(renderBookingRow)}
+                    {modalBookings.map((b) => renderBookingRow(b, true))}
                   </ul>
                 )}
               </div>
