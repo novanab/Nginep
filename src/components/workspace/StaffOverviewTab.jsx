@@ -1,8 +1,10 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Icons } from '../Icons';
-import { formatDate, formatRupiah, getYearMonthKey } from '../../lib/formatters';
+import { formatDate, getYearMonthKey } from '../../lib/formatters';
 
-function getTodayIso() {
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
+function getLocalTodayIso() {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -10,9 +12,12 @@ function getTodayIso() {
   return `${y}-${m}-${d}`;
 }
 
-function getCategoryBadgeStyle(category) {
-  if (category === 'gaji') return 'bg-amber-50 text-amber-800 border-amber-200/70';
-  return 'bg-rose-50 text-rose-700 border-rose-200/70';
+function formatCompactRp(n) {
+  const num = Number(n || 0);
+  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}jt`;
+  if (num >= 1_000) return `${Math.round(num / 1_000)}rb`;
+  return String(num);
 }
 
 export default function StaffOverviewTab({
@@ -22,77 +27,98 @@ export default function StaffOverviewTab({
   staffBudgetSummary,
   ownStaffBudgets,
   ownStaffLedger,
-  bookings = [],
+  bookings,
   getMemberLabel,
   onSelectTab,
   onOpenStaffExpense,
 }) {
-  const todayIso = useMemo(() => getTodayIso(), []);
+  const [chartOffset, setChartOffset] = useState(0);
+  const todayIso = getLocalTodayIso();
 
-  const todayOps = useMemo(() => {
-    const activeBookings = bookings.filter((b) => b.status !== 'cancelled');
-    const checkInsToday = activeBookings.filter((b) => b.check_in === todayIso);
-    const checkOutsToday = activeBookings.filter((b) => b.check_out === todayIso);
-    return { checkInsToday, checkOutsToday };
-  }, [bookings, todayIso]);
+  const checkInToday = useMemo(
+    () =>
+      bookings.filter(
+        (b) => b.status !== 'cancelled' && b.status !== 'checked_out' && b.check_in === todayIso
+      ),
+    [bookings, todayIso]
+  );
 
-  const latestTopUp = useMemo(() => {
-    if (!ownStaffBudgets || ownStaffBudgets.length === 0) return null;
-    return [...ownStaffBudgets].sort((a, b) =>
-      String(b.period_start || b.created_at || '').localeCompare(
-        String(a.period_start || a.created_at || '')
-      )
-    )[0];
-  }, [ownStaffBudgets]);
+  const checkOutToday = useMemo(
+    () =>
+      bookings.filter(
+        (b) => b.status !== 'cancelled' && b.status !== 'checked_out' && b.check_out === todayIso
+      ),
+    [bookings, todayIso]
+  );
 
-  const monthlyCategoryBreakdown = useMemo(() => {
+  const upcomingGuests = useMemo(
+    () =>
+      bookings
+        .filter((b) => b.status === 'confirmed' && b.check_in > todayIso)
+        .sort((a, b) => String(a.check_in).localeCompare(String(b.check_in))),
+    [bookings, todayIso]
+  );
+
+  const latestTopUp = ownStaffBudgets[0] || null;
+  const usagePct =
+    staffBudgetSummary.totalAllocated > 0
+      ? Math.min(
+          100,
+          Math.round((staffBudgetSummary.totalSpent / staffBudgetSummary.totalAllocated) * 100)
+        )
+      : 0;
+
+  const monthlyExpenseChart = useMemo(() => {
     const now = new Date();
-    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const totals = new Map();
-    let monthTotal = 0;
+    const baseYear = now.getFullYear();
+    const baseMonth = now.getMonth() + chartOffset;
+    const months = [];
+    const byKey = {};
 
-    ownStaffLedger.forEach((entry) => {
-      const key = getYearMonthKey(entry.entry_date || entry.created_at);
-      if (key?.monthKey !== currentMonthKey) return;
-      const amt = Number(entry.amount || 0);
-      const cat = entry.category || 'lainnya';
-      monthTotal += amt;
-      totals.set(cat, (totals.get(cat) || 0) + amt);
+    for (let i = -2; i <= 2; i += 1) {
+      const d = new Date(baseYear, baseMonth + i, 1);
+      const y = d.getFullYear();
+      const m = d.getMonth();
+      const key = `${y}-${String(m + 1).padStart(2, '0')}`;
+      const row = {
+        key,
+        label: SHORT_MONTHS[m],
+        yearShort: String(y).slice(-2),
+        isCurrent: d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth(),
+        spent: 0,
+      };
+      months.push(row);
+      byKey[key] = row;
+    }
+
+    ownStaffLedger.forEach((e) => {
+      const km = getYearMonthKey(e.entry_date || e.created_at);
+      if (km?.monthKey && byKey[km.monthKey]) {
+        byKey[km.monthKey].spent += Number(e.amount || 0);
+      }
     });
 
-    const items = Array.from(totals.entries())
-      .map(([category, amount]) => ({
-        category,
-        amount,
-        pct: monthTotal > 0 ? Math.round((amount / monthTotal) * 100) : 0,
-      }))
-      .sort((a, b) => b.amount - a.amount)
-      .slice(0, 3);
-
-    return { items, monthTotal };
-  }, [ownStaffLedger]);
-
-  const usagePct = useMemo(() => {
-    const alloc = Number(staffBudgetSummary.totalAllocated || 0);
-    if (alloc <= 0) return 0;
-    const spent = Math.max(0, Number(staffBudgetSummary.totalSpent || 0));
-    return Math.min(100, Math.round((spent / alloc) * 100));
-  }, [staffBudgetSummary.totalAllocated, staffBudgetSummary.totalSpent]);
+    const maxSpent = Math.max(1, ...months.map((m) => m.spent));
+    return { months, maxSpent };
+  }, [ownStaffLedger, chartOffset]);
 
   return (
     <div className="space-y-4">
-      <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-lg space-y-3.5">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="text-[13px] text-slate-400">
-              Sisa Kas Petty Cash ({propertyName})
+      <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-lg space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[13px] text-slate-400 truncate">
+              Saldo Petty Cash ({propertyName})
             </div>
-            <div className="text-3xl font-extrabold tracking-tight mt-1">
+            <div
+              className={`text-3xl font-extrabold tracking-tight mt-1 ${
+                staffBudgetSummary.cumulativeCash < 0 ? 'text-rose-400' : 'text-white'
+              }`}
+            >
               {displayMoney(staffBudgetSummary.cumulativeCash)}
             </div>
-            <div className="text-[13px] text-slate-400 mt-1.5">
-              Total top-up: {displayMoney(staffBudgetSummary.totalAllocated)} •{' '}
-              <span className="text-amber-400">
+            <div className="text-[12px] text-slate-400 mt-1.5">
+              <span className="text-amber-400 font-medium">
                 Bulan ini: {displayMoney(staffBudgetSummary.monthlySpent)}
               </span>
             </div>
@@ -101,151 +127,195 @@ export default function StaffOverviewTab({
           <button
             type="button"
             onClick={onOpenStaffExpense}
-            className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[12px] font-bold transition"
+            className="shrink-0 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[13px] font-bold"
           >
-            <Icons.Plus size={14} />
-            <span>Catat</span>
+            + Catat
           </button>
         </div>
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>Terpakai dari total top-up</span>
-            <span className="font-bold text-slate-200 tabular-nums">
-              {hideAmounts ? '••%' : `${usagePct}%`}
-            </span>
+            <span>Terpakai</span>
+            <span className="font-bold text-slate-200">{usagePct}%</span>
           </div>
-          <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
+          <div className="h-2 rounded-full bg-slate-800 overflow-hidden">
             <div
               style={{ width: `${usagePct}%` }}
               className={`h-full rounded-full transition-all ${
-                staffBudgetSummary.level === 'over' ? 'bg-rose-400' : 'bg-emerald-400'
+                staffBudgetSummary.cumulativeCash < 0
+                  ? 'bg-rose-500'
+                  : usagePct >= 80
+                    ? 'bg-amber-400'
+                    : 'bg-emerald-400'
               }`}
             />
           </div>
         </div>
       </div>
 
-      {staffBudgetSummary.level === 'over' && (
-        <div className="text-[13px] bg-rose-50 text-rose-700 border border-rose-200 p-3.5 rounded-2xl">
-          Peringatan: kas total minus ({formatRupiah(Math.abs(staffBudgetSummary.cumulativeCash))}).
-          Anda tetap bisa mencatat pengeluaran.
+      <div className="grid grid-cols-3 gap-2.5">
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 space-y-1">
+          <div className="text-[11px] text-slate-500">Check-In Hari Ini</div>
+          <div className="text-xl font-extrabold text-emerald-600">
+            {checkInToday.length} <span className="text-[11px] font-normal text-slate-500">tamu</span>
+          </div>
+          {checkInToday.length > 0 && (
+            <div className="text-[11px] text-slate-500 truncate">
+              {checkInToday.map((b) => b.guest_name).join(', ')}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 space-y-1">
+          <div className="text-[11px] text-slate-500">Check-Out Hari Ini</div>
+          <div className="text-xl font-extrabold text-amber-600">
+            {checkOutToday.length} <span className="text-[11px] font-normal text-slate-500">tamu</span>
+          </div>
+          {checkOutToday.length > 0 ? (
+            <div className="text-[11px] text-slate-500 truncate">
+              {checkOutToday.map((b) => b.guest_name).join(', ')}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onSelectTab('schedule')}
+              className="text-[11px] font-semibold text-slate-400 hover:text-slate-700"
+            >
+              Jadwal →
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onSelectTab('schedule')}
+          className="text-left bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 space-y-1 hover:border-amber-300 transition"
+        >
+          <div className="text-[11px] text-slate-500">Akan Datang</div>
+          <div className="text-xl font-extrabold text-sky-600">
+            {upcomingGuests.length} <span className="text-[11px] font-normal text-slate-500">tamu</span>
+          </div>
+          <div className="text-[11px] text-slate-500 truncate">
+            {upcomingGuests[0]
+              ? `${upcomingGuests[0].guest_name} (${formatDate(upcomingGuests[0].check_in).slice(0, 6)})`
+              : 'Kosong'}
+          </div>
+        </button>
+      </div>
+
+      {latestTopUp && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-xs text-slate-500">Top-Up Terakhir</div>
+            <div className="text-[15px] font-bold text-slate-900 mt-0.5">
+              +{displayMoney(latestTopUp.allocated_amount)}
+            </div>
+            <div className="text-[12px] text-slate-400 truncate">
+              {formatDate(latestTopUp.period_start)} • {latestTopUp.notes || 'Petty cash'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onSelectTab('budget')}
+            className="text-[12px] font-semibold text-amber-700 hover:underline shrink-0"
+          >
+            Riwayat →
+          </button>
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={() => onSelectTab('schedule')}
-          className="text-left bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 hover:border-emerald-300 transition"
-        >
-          <div className="text-[12px] text-slate-500">Check-In Hari Ini</div>
-          <div className="text-2xl font-extrabold text-emerald-600 mt-1">
-            {todayOps.checkInsToday.length}{' '}
-            <span className="text-xs font-normal text-slate-500">tamu</span>
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-[15px] font-bold text-slate-800">Grafik Pengeluaran</h2>
+            <p className="text-[11px] text-slate-400 mt-0.5">Geser kiri/kanan untuk melihat bulan lain</p>
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-            {todayOps.checkInsToday[0]?.guest_name || 'Lihat jadwal →'}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setChartOffset((prev) => prev - 1)}
+              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+              title="Geser bulan sebelumnya"
+            >
+              <Icons.ChevronLeft size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartOffset((prev) => prev + 1)}
+              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+              title="Geser bulan berikutnya"
+            >
+              <Icons.ChevronRight size={16} />
+            </button>
           </div>
-        </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => onSelectTab('schedule')}
-          className="text-left bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 hover:border-amber-300 transition"
-        >
-          <div className="text-[12px] text-slate-500">Check-Out Hari Ini</div>
-          <div className="text-2xl font-extrabold text-amber-600 mt-1">
-            {todayOps.checkOutsToday.length}{' '}
-            <span className="text-xs font-normal text-slate-500">tamu</span>
-          </div>
-          <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-            {todayOps.checkOutsToday[0]?.guest_name || 'Lihat jadwal →'}
-          </div>
-        </button>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="text-[12px] text-slate-500">Top-Up Terakhir</div>
-          {latestTopUp ? (
-            <>
-              <div className="text-[15px] font-bold text-slate-900 mt-0.5">
-                +{displayMoney(latestTopUp.allocated_amount)}
-              </div>
-              <div className="text-[12px] text-slate-500 truncate">
-                {formatDate(latestTopUp.period_start || latestTopUp.created_at)}
-                {latestTopUp.notes ? ` • ${latestTopUp.notes}` : ''}
-              </div>
-            </>
-          ) : (
-            <div className="text-[13px] text-slate-400 mt-0.5">Belum ada top-up</div>
+        <div className="flex items-center justify-between text-[11px] text-slate-500">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" />
+            Pengeluaran
+          </span>
+          {chartOffset !== 0 && (
+            <button
+              type="button"
+              onClick={() => setChartOffset(0)}
+              className="text-[11px] font-semibold text-amber-700 hover:underline"
+            >
+              Bulan ini
+            </button>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => onSelectTab('budget')}
-          className="text-[12px] font-semibold text-amber-700 hover:underline shrink-0"
-        >
-          Riwayat →
-        </button>
+
+        <div className="pt-2 grid grid-cols-5 gap-2 items-end h-32 border-b border-slate-100 pb-2">
+          {monthlyExpenseChart.months.map((m) => {
+            const spentPct =
+              m.spent > 0 ? Math.max(10, Math.round((m.spent / monthlyExpenseChart.maxSpent) * 100)) : 0;
+
+            return (
+              <div key={m.key} className="flex flex-col items-center justify-end h-full gap-1 min-w-0">
+                <div className="text-[10px] font-bold text-slate-500 tabular-nums truncate w-full text-center">
+                  {m.spent > 0 ? (hideAmounts ? '•••' : formatCompactRp(m.spent)) : '-'}
+                </div>
+                <div className="w-full flex-1 flex items-end justify-center">
+                  <div
+                    style={{ height: spentPct > 0 ? `${spentPct}%` : '4px' }}
+                    className={`w-7 sm:w-8 rounded-t-lg transition-all duration-300 ${
+                      spentPct > 0 ? 'bg-rose-500' : 'bg-slate-100'
+                    }`}
+                  />
+                </div>
+                <div
+                  className={`text-[10px] font-bold truncate ${
+                    m.isCurrent ? 'text-slate-900' : 'text-slate-400'
+                  }`}
+                >
+                  {m.label} {m.yearShort}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4">
-          <div className="text-[13px] text-slate-500">
-            Pengeluaran Tahun {staffBudgetSummary.currentYear}
-          </div>
-          <div className="text-lg font-extrabold text-slate-900 mt-1">
+      <div className="grid grid-cols-2 gap-2.5">
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-1">
+          <div className="text-xs text-slate-500">Pengeluaran Tahun {staffBudgetSummary.currentYear}</div>
+          <div className="text-lg font-extrabold text-slate-900">
             {displayMoney(staffBudgetSummary.yearlySpent)}
           </div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4">
-          <div className="text-[13px] text-slate-500">Seluruh Pengeluaran Dikelola</div>
-          <div className="text-lg font-extrabold text-slate-900 mt-1">
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-1">
+          <div className="text-xs text-slate-500">Seluruh Pengeluaran</div>
+          <div className="text-lg font-extrabold text-slate-900">
             {displayMoney(staffBudgetSummary.totalSpent)}
           </div>
-          <div className="text-xs text-slate-400 mt-0.5">
-            {staffBudgetSummary.expenseCount} transaksi
-          </div>
+          <div className="text-[11px] text-slate-400">{staffBudgetSummary.expenseCount} transaksi</div>
         </div>
       </div>
 
-      {monthlyCategoryBreakdown.items.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[14px] font-bold text-slate-800">Kategori Bulan Ini</h2>
-            <span className="text-[12px] text-slate-400 tabular-nums">
-              {displayMoney(monthlyCategoryBreakdown.monthTotal)}
-            </span>
-          </div>
-          <ul className="space-y-2 text-[13px]">
-            {monthlyCategoryBreakdown.items.map((item) => (
-              <li key={item.category} className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-700 capitalize">{item.category}</span>
-                  <span className="font-bold text-slate-900 tabular-nums">
-                    {displayMoney(item.amount)}{' '}
-                    {!hideAmounts && (
-                      <span className="text-[11px] font-normal text-slate-400">({item.pct}%)</span>
-                    )}
-                  </span>
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                  <div
-                    style={{ width: `${item.pct}%` }}
-                    className="h-full rounded-full bg-slate-700"
-                  />
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-[15px] font-bold text-slate-800">Riwayat Kas Terakhir</h2>
+          <h2 className="text-[15px] font-bold text-slate-800">Transaksi Terakhir</h2>
           <button
             type="button"
             onClick={() => onSelectTab('history')}
@@ -255,36 +325,27 @@ export default function StaffOverviewTab({
           </button>
         </div>
         {ownStaffLedger.length === 0 ? (
-          <p className="text-[15px] text-slate-400 py-4 text-center">Belum ada transaksi kas.</p>
+          <p className="text-[14px] text-slate-400 py-4 text-center">Belum ada transaksi kas.</p>
         ) : (
-          <ul className="divide-y divide-slate-100 text-[15px]">
-            {ownStaffLedger.slice(0, 5).map((e) => {
-              const categoryLabel = e.category || e.entry_type;
-              return (
-                <li key={e.id} className="py-2.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full border shrink-0 ${getCategoryBadgeStyle(
-                          categoryLabel
-                        )}`}
-                      >
-                        {categoryLabel}
-                      </span>
-                      <span className="text-[13px] text-slate-500 truncate">
-                        {formatDate(e.entry_date)} • {getMemberLabel(e.created_by)}
-                      </span>
-                    </div>
-                    {e.notes && (
-                      <div className="text-[13px] text-slate-600 truncate mt-0.5">{e.notes}</div>
-                    )}
+          <ul className="divide-y divide-slate-100 text-[14px]">
+            {ownStaffLedger.slice(0, 5).map((e) => (
+              <li key={e.id} className="py-2.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border bg-rose-50 text-rose-700 border-rose-200/70 shrink-0">
+                      {e.category || 'pengeluaran'}
+                    </span>
+                    <span className="text-[12px] text-slate-500 truncate">
+                      {formatDate(e.entry_date)} • {getMemberLabel(e.created_by)}
+                    </span>
                   </div>
-                  <div className="font-bold tabular-nums shrink-0 text-rose-600">
-                    -{displayMoney(e.amount)}
-                  </div>
-                </li>
-              );
-            })}
+                  {e.notes && <div className="text-[13px] text-slate-600 truncate mt-0.5">{e.notes}</div>}
+                </div>
+                <div className="font-bold tabular-nums shrink-0 text-rose-600">
+                  -{displayMoney(e.amount)}
+                </div>
+              </li>
+            ))}
           </ul>
         )}
       </div>

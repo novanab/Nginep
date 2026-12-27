@@ -23,6 +23,22 @@ import UpdateBanner from './components/UpdateBanner';
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
+const DEFAULT_CHECK_IN_HOUR = 14;
+const DEFAULT_CHECK_OUT_HOUR = 12;
+
+function getLocalTodayIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getBookingDateTime(dateStr, hour) {
+  if (!dateStr) return null;
+  const hh = String(hour).padStart(2, '0');
+  return new Date(`${dateStr}T${hh}:00:00`);
+}
 
 function getDayGroupLabel(dateStr, todayIso) {
   if (!dateStr) return 'Tanpa tanggal';
@@ -130,7 +146,7 @@ export default function App() {
   const [paymentForm, setPaymentForm] = useState({
     kind: 'rent',
     amount: '',
-    paidAt: new Date().toISOString().slice(0, 10),
+    paidAt: getLocalTodayIso(),
     label: '',
   });
   const [savingPayment, setSavingPayment] = useState(false);
@@ -173,7 +189,7 @@ export default function App() {
     unitId: '',
     guestName: '',
     guestPhone: '',
-    checkIn: new Date().toISOString().slice(0, 10),
+    checkIn: getLocalTodayIso(),
     checkOut: '',
     billingMonths: '1',
     totalAmount: '',
@@ -193,7 +209,7 @@ export default function App() {
   const [opExpForm, setOpExpForm] = useState({
     amount: '',
     category: 'laundry',
-    date: new Date().toISOString().slice(0, 10),
+    date: getLocalTodayIso(),
     unitId: '',
     notes: '',
   });
@@ -201,7 +217,7 @@ export default function App() {
   const [salaryForm, setSalaryForm] = useState({
     staffId: '',
     amount: '',
-    date: new Date().toISOString().slice(0, 10),
+    date: getLocalTodayIso(),
     notes: '',
   });
 
@@ -478,7 +494,7 @@ export default function App() {
     setPaymentForm({
       kind: isAirbnb ? 'payout' : 'rent',
       amount: summary.remaining > 0 ? String(summary.remaining) : '',
-      paidAt: new Date().toISOString().slice(0, 10),
+      paidAt: getLocalTodayIso(),
       label: isAirbnb ? 'Payout Airbnb H+1' : summary.paidRent > 0 ? 'Pelunasan' : 'DP / Termin 1',
     });
   };
@@ -681,20 +697,45 @@ export default function App() {
   const canManageBudget = isOwner || (isManager && Boolean(currentMember?.can_manage_ledger));
   const canEditBookings = isOwner || isManager;
 
+  const todayIso = getLocalTodayIso();
+  const now = new Date();
+
   const checkedInBookings = useMemo(
     () =>
       bookings
-        .filter((b) => b.status === 'checked_in')
+        .filter((b) => {
+          if (b.status === 'cancelled' || b.status === 'checked_out') return false;
+          if (b.status === 'checked_in') return true;
+          const ci = getBookingDateTime(b.check_in, DEFAULT_CHECK_IN_HOUR);
+          const co = getBookingDateTime(b.check_out, DEFAULT_CHECK_OUT_HOUR);
+          return b.status === 'confirmed' && ci && co && now >= ci && now < co;
+        })
         .sort((a, b) => String(a.check_out).localeCompare(String(b.check_out))),
-    [bookings]
+    [bookings, todayIso]
   );
 
   const upcomingBookings = useMemo(
     () =>
       bookings
-        .filter((b) => b.status === 'confirmed')
+        .filter((b) => {
+          if (b.status !== 'confirmed') return false;
+          const ci = getBookingDateTime(b.check_in, DEFAULT_CHECK_IN_HOUR);
+          return ci ? now < ci : b.check_in > todayIso;
+        })
         .sort((a, b) => String(a.check_in).localeCompare(String(b.check_in))),
-    [bookings]
+    [bookings, todayIso]
+  );
+
+  const overdueBookings = useMemo(
+    () =>
+      bookings
+        .filter((b) => {
+          if (b.status === 'cancelled' || b.status === 'checked_out') return false;
+          const co = getBookingDateTime(b.check_out, DEFAULT_CHECK_OUT_HOUR);
+          return co ? now >= co : b.check_out <= todayIso;
+        })
+        .sort((a, b) => String(b.check_out).localeCompare(String(a.check_out))),
+    [bookings, todayIso]
   );
 
   const selectedBookingUnit = useMemo(
@@ -983,7 +1024,7 @@ export default function App() {
       }
 
       if (refundAmount > 0) {
-        const todayIso = new Date().toISOString().slice(0, 10);
+        const currentTodayIso = getLocalTodayIso();
         const { data: refundLedger, error: refundLedgerErr } = await supabase
           .from('ledger_entries')
           .insert({
@@ -993,7 +1034,7 @@ export default function App() {
             entry_type: 'expense',
             category: 'lainnya',
             amount: refundAmount,
-            entry_date: todayIso,
+            entry_date: currentTodayIso,
             notes: `Refund cancel - ${guestName.trim()}`,
             created_by: session.user.id,
           })
@@ -1007,7 +1048,7 @@ export default function App() {
           kind: 'refund',
           label: 'Refund Pembatalan',
           amount: refundAmount,
-          paid_at: todayIso,
+          paid_at: currentTodayIso,
           status: 'paid',
           ledger_entry_id: refundLedger?.id || null,
           created_by: session.user.id,
@@ -1245,14 +1286,14 @@ export default function App() {
   }, [visibleLedger, historyFilter]);
 
   const groupedHistory = useMemo(() => {
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const currentTodayIso = getLocalTodayIso();
     const sliced = filteredLedger.slice(0, historyVisibleCount);
     const groups = [];
     const map = new Map();
     for (const entry of sliced) {
       const key = entry.entry_date || 'unknown';
       if (!map.has(key)) {
-        const g = { key, label: getDayGroupLabel(entry.entry_date, todayIso), items: [] };
+        const g = { key, label: getDayGroupLabel(entry.entry_date, currentTodayIso), items: [] };
         map.set(key, g);
         groups.push(g);
       }
@@ -1273,7 +1314,7 @@ export default function App() {
     setEditEntryForm({
       amount: String(entry.amount ?? ''),
       category: entry.category || 'lainnya',
-      date: entry.entry_date || new Date().toISOString().slice(0, 10),
+      date: entry.entry_date || getLocalTodayIso(),
       notes: entry.notes || '',
     });
   };
@@ -1951,7 +1992,7 @@ export default function App() {
     e.preventDefault();
     const amount = Number(staffExpForm.amount);
     if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const currentTodayIso = getLocalTodayIso();
     try {
       const { error } = await supabase.from('ledger_entries').insert({
         property_id: currentProperty.id,
@@ -1959,7 +2000,7 @@ export default function App() {
         entry_type: 'expense',
         category: staffExpForm.category,
         amount,
-        entry_date: todayIso,
+        entry_date: currentTodayIso,
         notes: staffExpForm.notes.trim(),
         created_by: session.user.id,
       });
@@ -2319,10 +2360,11 @@ export default function App() {
     return null;
   };
 
-  const renderBookingRow = (b, compact = false) => {
+  const renderBookingRow = (b, compact = false, showOverdueActions = false) => {
     const unit = units.find((u) => u.id === b.unit_id);
     const label = isKostProperty ? unit?.name || 'Kamar' : currentProperty?.name || 'Vila';
     const summary = getBookingPaymentSummary(b);
+    const isCheckInToday = b.check_in === todayIso && b.status === 'confirmed';
     const isHighlighted =
       !compact &&
       selectedCalendarDate &&
@@ -2337,10 +2379,15 @@ export default function App() {
         }`}
       >
         <div className="min-w-0 space-y-0.5">
-          <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
+          <div className="font-bold text-slate-900 truncate flex flex-wrap items-center gap-1.5">
             <span className="truncate">
               {b.guest_name} • {label}
             </span>
+            {isCheckInToday && (
+              <span className="inline-flex px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold shrink-0">
+                Check-In Hari Ini
+              </span>
+            )}
           </div>
           <div className="text-[12px] text-slate-500">
             {formatDate(b.check_in)} → {formatDate(b.check_out)} • {b.status}
@@ -2356,11 +2403,11 @@ export default function App() {
             </div>
           )}
         </div>
-        {!compact && (
+        {(!compact || showOverdueActions) && (
           <div className="flex items-center gap-1.5 shrink-0">
             {canEditBookings ? (
               <>
-                {!summary.isPaid && b.status !== 'cancelled' && (
+                {!compact && !summary.isPaid && b.status !== 'cancelled' && (
                   <button
                     type="button"
                     onClick={() => openPaymentModal(b)}
@@ -2370,23 +2417,35 @@ export default function App() {
                     {b.payment_status === 'pending_payout' ? 'Cair' : '+ Bayar'}
                   </button>
                 )}
-                {b.status === 'confirmed' && (
-                  <button
-                    type="button"
-                    onClick={() => handleUpdateBookingStatus(b.id, 'checked_in')}
-                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
-                  >
-                    Check-In
-                  </button>
-                )}
-                {b.status === 'checked_in' && (
+                {showOverdueActions ? (
                   <button
                     type="button"
                     onClick={() => handleUpdateBookingStatus(b.id, 'checked_out')}
                     className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold"
                   >
-                    Check-Out
+                    Selesai
                   </button>
+                ) : (
+                  <>
+                    {b.status === 'confirmed' && (
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateBookingStatus(b.id, 'checked_in')}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                      >
+                        Check-In
+                      </button>
+                    )}
+                    {b.status === 'checked_in' && (
+                      <button
+                        type="button"
+                        onClick={() => handleUpdateBookingStatus(b.id, 'checked_out')}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold"
+                      >
+                        Check-Out
+                      </button>
+                    )}
+                  </>
                 )}
                 <button
                   type="button"
@@ -2590,7 +2649,7 @@ export default function App() {
   const recentLedgerCard = (
     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-2.5">
       <div className="flex items-center justify-between">
-        <h2 className="text-[15px] font-bold text-slate-800">Riwayat Kas Terakhir</h2>
+        <h2 className="text-[15px] font-bold text-slate-800">Transaksi Terakhir</h2>
         <button
           type="button"
           onClick={() => handleSelectTab('history')}
@@ -2945,7 +3004,9 @@ export default function App() {
       ? checkedInBookings
       : guestModalType === 'confirmed'
         ? upcomingBookings
-        : [];
+        : guestModalType === 'overdue'
+          ? overdueBookings
+          : [];
   const payingSummary = payingBooking
     ? getBookingPaymentSummary(payingBooking)
     : { list: [], paidRent: 0, remaining: 0, total: 0 };
@@ -3621,6 +3682,26 @@ export default function App() {
                     )}
                   </div>
 
+                  {overdueBookings.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setGuestModalType('overdue')}
+                      className="w-full text-left bg-amber-50 hover:bg-amber-100/80 border border-amber-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 transition"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold text-amber-900">
+                          {overdueBookings.length} reservasi terlewat belum ditutup
+                        </div>
+                        <div className="text-[12px] text-amber-700 truncate">
+                          Tap untuk selesaikan / tinjau
+                        </div>
+                      </div>
+                      <span className="text-[12px] font-bold text-amber-900 shrink-0">
+                        Tinjau →
+                      </span>
+                    </button>
+                  )}
+
                   <div className="grid grid-cols-3 gap-2.5">
                     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5">
                       <div className="text-xs text-slate-500">
@@ -3766,7 +3847,11 @@ export default function App() {
               <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-[15px] font-bold text-slate-900">
-                    {guestModalType === 'checked_in' ? 'Sedang Menginap' : 'Akan Datang'}
+                    {guestModalType === 'checked_in'
+                      ? 'Sedang Menginap'
+                      : guestModalType === 'confirmed'
+                        ? 'Akan Datang'
+                        : 'Reservasi Terlewat'}
                   </h3>
                   <p className="text-xs text-slate-500">
                     {currentProperty?.name} • {modalBookings.length} tamu
@@ -3786,11 +3871,15 @@ export default function App() {
                   <p className="text-[14px] text-slate-400 text-center py-6">
                     {guestModalType === 'checked_in'
                       ? 'Belum ada tamu yang sedang menginap.'
-                      : 'Belum ada reservasi yang akan datang.'}
+                      : guestModalType === 'confirmed'
+                        ? 'Belum ada reservasi yang akan datang.'
+                        : 'Tidak ada reservasi terlewat yang belum ditutup.'}
                   </p>
                 ) : (
                   <ul className="divide-y divide-slate-100 text-[14px]">
-                    {modalBookings.map((b) => renderBookingRow(b, true))}
+                    {modalBookings.map((b) =>
+                      renderBookingRow(b, true, guestModalType === 'overdue')
+                    )}
                   </ul>
                 )}
               </div>
