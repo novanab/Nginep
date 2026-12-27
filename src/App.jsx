@@ -2117,7 +2117,7 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center text-[15px] text-slate-500">
-        Memuat Catat Homestay...
+        Memuat Data Nginep...
       </div>
     );
   }
@@ -2209,7 +2209,7 @@ export default function App() {
               <Icons.Building size={28} />
             </div>
             <div>
-              <h1 className="text-2xl font-bold text-slate-900">Catat Homestay</h1>
+              <h1 className="text-2xl font-bold text-slate-900">Nginep</h1>
               <p className="text-[13px] text-slate-500 mt-1">
                 {authMode === 'login'
                   ? 'Masuk ke akun pengelola / staff'
@@ -2961,7 +2961,7 @@ export default function App() {
               </div>
               <div className="min-w-0">
                 <h1 className="font-bold text-base text-slate-900 leading-tight truncate">
-                  Catat Homestay
+                  Nginep
                 </h1>
                 <div className="flex items-center gap-1.5 text-xs text-slate-500 truncate">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
