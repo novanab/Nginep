@@ -14,6 +14,7 @@ import MonthGridPanel from './components/schedule/MonthGridPanel';
 import AirbnbDateRangePicker from './components/schedule/AirbnbDateRangePicker';
 import QuickActionModal from './components/modals/QuickActionModal';
 import BookingEditModal from './components/modals/BookingEditModal';
+import BookingPaymentModal from './components/modals/BookingPaymentModal';
 import LedgerEntryEditModal from './components/modals/LedgerEntryEditModal';
 import BudgetTab from './components/workspace/BudgetTab';
 import AccountProfilePage from './components/workspace/AccountProfilePage';
@@ -34,14 +35,31 @@ function getCategoryBadgeStyle(category, isIncome) {
   return 'bg-rose-50 text-rose-700 border-rose-200/70';
 }
 
+function addDaysIso(dateStr, days) {
+  if (!dateStr) return null;
+  const d = new Date(`${dateStr}T00:00:00`);
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+function hasRecoveryUrlHint() {
+  if (typeof window === 'undefined') return false;
+  const hash = window.location.hash || '';
+  const search = window.location.search || '';
+  return hash.includes('type=recovery') || search.includes('type=recovery');
+}
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
 
-  // Auth form
-  const [authMode, setAuthMode] = useState('login');
+  // Auth form & recovery
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'register' | 'forgot'
+  const [isRecoveryMode, setIsRecoveryMode] = useState(() => hasRecoveryUrlHint());
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [recoveryPassword, setRecoveryPassword] = useState('');
+  const [recoveryConfirmPassword, setRecoveryConfirmPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
@@ -59,7 +77,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('overview');
   const [historyFilter, setHistoryFilter] = useState('all');
   const [historyVisibleCount, setHistoryVisibleCount] = useState(20);
-  const [guestModalType, setGuestModalType] = useState(null); // 'checked_in' | 'confirmed' | null
+  const [guestModalType, setGuestModalType] = useState(null);
   const [showQuickModal, setShowQuickModal] = useState(false);
   const [quickModalMode, setQuickModalMode] = useState('menu');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -80,7 +98,7 @@ export default function App() {
     }
   });
 
-  // Jadwal Kalender Airbnb (Track 3 Bulan Smooth)
+  // Jadwal Kalender Airbnb
   const [calendarMonthOffset, setCalendarMonthOffset] = useState(0);
   const [calendarSwipeOffset, setCalendarSwipeOffset] = useState(0);
   const [isCalendarDragging, setIsCalendarDragging] = useState(false);
@@ -97,6 +115,16 @@ export default function App() {
   });
   const [savingBooking, setSavingBooking] = useState(false);
 
+  // Modal Catat Pembayaran / Konfirmasi Payout
+  const [payingBooking, setPayingBooking] = useState(null);
+  const [paymentForm, setPaymentForm] = useState({
+    kind: 'rent',
+    amount: '',
+    paidAt: new Date().toISOString().slice(0, 10),
+    label: '',
+  });
+  const [savingPayment, setSavingPayment] = useState(false);
+
   // Data
   const [memberships, setMemberships] = useState([]);
   const [propertyMembers, setPropertyMembers] = useState([]);
@@ -105,6 +133,7 @@ export default function App() {
   const [selectedPropertyId, setSelectedPropertyId] = useState('');
   const [units, setUnits] = useState([]);
   const [bookings, setBookings] = useState([]);
+  const [bookingPayments, setBookingPayments] = useState([]);
   const [ledger, setLedger] = useState([]);
   const [budgets, setBudgets] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -145,6 +174,9 @@ export default function App() {
     totalAmount: '',
     depositAmount: '',
     recordInitialCash: true,
+    channel: 'direct',
+    paymentScheme: 'cash_full',
+    initialPaidAmount: '',
   });
 
   // Forms: Pengeluaran Staff
@@ -190,8 +222,11 @@ export default function App() {
   const [profileFullName, setProfileFullName] = useState('');
   const [profilePhone, setProfilePhone] = useState('');
   const [accountEmail, setAccountEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingEmail, setSavingEmail] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const toggleHideAmounts = () => {
     setHideAmounts((prev) => {
@@ -250,10 +285,14 @@ export default function App() {
       setAccountEmail(nextSession?.user?.email || '');
       setAuthReady(true);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_ev, next) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, next) => {
       const nextSession = next ?? null;
       setSession(nextSession);
       setAccountEmail(nextSession?.user?.email || '');
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoveryMode(true);
+        setAuthMode('login');
+      }
     });
     return () => sub.subscription.unsubscribe();
   }, []);
@@ -313,13 +352,18 @@ export default function App() {
       if (!propertyId) return;
       setLoading(true);
       try {
-        const [uRes, bRes, lRes, bgRes, mRes] = await Promise.all([
+        const [uRes, bRes, bpRes, lRes, bgRes, mRes] = await Promise.all([
           supabase.from('units').select('*').eq('property_id', propertyId).order('name'),
           supabase
             .from('bookings')
             .select('*')
             .eq('property_id', propertyId)
             .order('check_in', { ascending: true }),
+          supabase
+            .from('booking_payments')
+            .select('*')
+            .eq('property_id', propertyId)
+            .order('created_at', { ascending: false }),
           supabase
             .from('ledger_entries')
             .select('*')
@@ -345,6 +389,7 @@ export default function App() {
         const ledgerRows = lRes.data || [];
         setUnits(uRes.data || []);
         setBookings(bRes.data || []);
+        setBookingPayments(bpRes.error ? [] : bpRes.data || []);
         setLedger(ledgerRows);
         setBudgets(bgRes.data || []);
 
@@ -382,6 +427,136 @@ export default function App() {
     },
     [session?.user?.id, showToast]
   );
+
+  const paymentsByBookingId = useMemo(() => {
+    const map = {};
+    bookingPayments.forEach((p) => {
+      if (!map[p.booking_id]) map[p.booking_id] = [];
+      map[p.booking_id].push(p);
+    });
+    return map;
+  }, [bookingPayments]);
+
+  const getBookingPaymentSummary = useCallback(
+    (b) => {
+      const list = paymentsByBookingId[b.id] || [];
+      const paidFromPayments = list
+        .filter((p) => p.status === 'paid' && (p.kind === 'rent' || p.kind === 'payout'))
+        .reduce((s, p) => s + Number(p.amount || 0), 0);
+
+      const linkedLedgerIds = new Set(list.map((p) => p.ledger_entry_id).filter(Boolean));
+      const paidFromUnlinkedLedger = ledger
+        .filter(
+          (e) =>
+            e.booking_id === b.id &&
+            e.entry_type === 'rent_in' &&
+            !linkedLedgerIds.has(e.id)
+        )
+        .reduce((s, e) => s + Number(e.amount || 0), 0);
+
+      const paidRent = paidFromPayments + paidFromUnlinkedLedger;
+      const total = Number(b.total_amount || 0);
+      const remaining = Math.max(0, total - paidRent);
+      const isPaid = total > 0 && remaining === 0;
+
+      return { list, paidRent, remaining, total, isPaid };
+    },
+    [paymentsByBookingId, ledger]
+  );
+
+  const openPaymentModal = (b) => {
+    const summary = getBookingPaymentSummary(b);
+    const isAirbnb = b.payment_scheme === 'airbnb_payout';
+    setGuestModalType(null);
+    setPayingBooking(b);
+    setPaymentForm({
+      kind: isAirbnb ? 'payout' : 'rent',
+      amount: summary.remaining > 0 ? String(summary.remaining) : '',
+      paidAt: new Date().toISOString().slice(0, 10),
+      label: isAirbnb ? 'Payout Airbnb H+1' : summary.paidRent > 0 ? 'Pelunasan' : 'DP / Termin 1',
+    });
+  };
+
+  const handleSaveBookingPayment = async (e) => {
+    e.preventDefault();
+    if (!payingBooking || !currentProperty || !session?.user?.id) return;
+    const amt = Number(paymentForm.amount);
+    if (!(amt > 0)) return showToast('Nominal harus lebih dari 0.', 'error');
+
+    const isDeposit = paymentForm.kind === 'deposit';
+    const prev = getBookingPaymentSummary(payingBooking);
+
+    if (!isDeposit) {
+      if (prev.remaining <= 0) {
+        return showToast('Reservasi ini sudah lunas. Tidak perlu mencatat pelunasan lagi.', 'error');
+      }
+      if (amt > prev.remaining) {
+        return showToast(
+          `Nominal melebihi sisa tagihan (${formatRupiah(prev.remaining)}).`,
+          'error'
+        );
+      }
+    }
+
+    setSavingPayment(true);
+    try {
+      const noteText = [
+        paymentForm.label?.trim() || (isDeposit ? 'Deposit' : 'Pembayaran Sewa'),
+        payingBooking.guest_name,
+      ]
+        .filter(Boolean)
+        .join(' - ');
+
+      const { data: ledgerRow, error: ledgerErr } = await supabase
+        .from('ledger_entries')
+        .insert({
+          property_id: currentProperty.id,
+          unit_id: payingBooking.unit_id || null,
+          booking_id: payingBooking.id,
+          entry_type: isDeposit ? 'deposit_in' : 'rent_in',
+          category: isDeposit ? 'deposit' : 'sewa',
+          amount: amt,
+          entry_date: paymentForm.paidAt,
+          notes: noteText,
+          created_by: session.user.id,
+        })
+        .select()
+        .single();
+      if (ledgerErr) throw ledgerErr;
+
+      const { error: bpErr } = await supabase.from('booking_payments').insert({
+        property_id: currentProperty.id,
+        booking_id: payingBooking.id,
+        kind: paymentForm.kind,
+        label: paymentForm.label.trim() || (isDeposit ? 'Deposit' : 'Pembayaran Sewa'),
+        amount: amt,
+        paid_at: paymentForm.paidAt,
+        status: 'paid',
+        ledger_entry_id: ledgerRow?.id || null,
+        created_by: session.user.id,
+      });
+      if (bpErr) throw bpErr;
+
+      if (!isDeposit) {
+        const nextTotalPaid = prev.paidRent + amt;
+        const nextStatus =
+          nextTotalPaid >= prev.total ? 'paid' : nextTotalPaid > 0 ? 'partial' : 'unpaid';
+        await supabase
+          .from('bookings')
+          .update({ payment_status: nextStatus })
+          .eq('id', payingBooking.id)
+          .eq('property_id', currentProperty.id);
+      }
+
+      setPayingBooking(null);
+      showToast('Pembayaran berhasil dicatat ke kas.');
+      await loadPropertyData(currentProperty.id);
+    } catch (err) {
+      showToast(`Gagal mencatat pembayaran: ${err.message}`, 'error');
+    } finally {
+      setSavingPayment(false);
+    }
+  };
 
   const handleManualRefresh = useCallback(async () => {
     if (!session?.user?.id || isRefreshing) return;
@@ -452,6 +627,7 @@ export default function App() {
       setEditingUnitId(null);
       setEditingEntry(null);
       setEditingBooking(null);
+      setPayingBooking(null);
       setGuestModalType(null);
       setCalendarUnitFilter('all');
       setSelectedCalendarDate('');
@@ -496,8 +672,7 @@ export default function App() {
   const isStaff = !isOwner && !isManager && currentMember?.role === 'staff';
   const canEditProperty = isOwner || isManager;
   const canEditUnits = isOwner || (isManager && Boolean(currentMember?.can_edit_rates));
-  const canManageBudget =
-    isOwner || (isManager && Boolean(currentMember?.can_manage_ledger));
+  const canManageBudget = isOwner || (isManager && Boolean(currentMember?.can_manage_ledger));
   const canEditBookings = isOwner || isManager;
 
   const checkedInBookings = useMemo(
@@ -517,8 +692,7 @@ export default function App() {
   );
 
   const selectedBookingUnit = useMemo(
-    () =>
-      units.find((u) => u.id === (isKostProperty ? bookingForm.unitId : units[0]?.id)) || null,
+    () => units.find((u) => u.id === (isKostProperty ? bookingForm.unitId : units[0]?.id)) || null,
     [units, isKostProperty, bookingForm.unitId]
   );
 
@@ -573,14 +747,10 @@ export default function App() {
     if (payableTeamMembers.length === 0) return;
     const firstId = payableTeamMembers[0].user_id;
     setTopUpForm((prev) =>
-      payableTeamMembers.some((m) => m.user_id === prev.staffId)
-        ? prev
-        : { ...prev, staffId: firstId }
+      payableTeamMembers.some((m) => m.user_id === prev.staffId) ? prev : { ...prev, staffId: firstId }
     );
     setSalaryForm((prev) =>
-      payableTeamMembers.some((m) => m.user_id === prev.staffId)
-        ? prev
-        : { ...prev, staffId: firstId }
+      payableTeamMembers.some((m) => m.user_id === prev.staffId) ? prev : { ...prev, staffId: firstId }
     );
   }, [payableTeamMembers]);
 
@@ -743,8 +913,36 @@ export default function App() {
       return showToast('Rentang tanggal bentrok dengan reservasi lain.', 'error');
     }
 
+    const summary = getBookingPaymentSummary(editingBooking);
+    const isCancelling = status === 'cancelled' && editingBooking.status !== 'cancelled';
+
+    let refundAmount = 0;
+    if (isCancelling && summary.paidRent > 0) {
+      const doRefund = window.confirm(
+        `Reservasi ini sudah tercatat masuk kas ${formatRupiah(summary.paidRent)}.\n\n` +
+          `OK = Catat refund keluar ke kas\n` +
+          `Cancel = Anggap hangus (kas tetap masuk)`
+      );
+      if (doRefund) {
+        const raw = window.prompt(
+          `Nominal refund (maks. ${formatRupiah(summary.paidRent)}):`,
+          String(summary.paidRent)
+        );
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed) || parsed <= 0 || parsed > summary.paidRent) {
+          return showToast('Nominal refund tidak valid. Pembatalan dibatalkan.', 'error');
+        }
+        refundAmount = parsed;
+      }
+    }
+
     setSavingBooking(true);
     try {
+      const nextPaymentStatus =
+        status === 'cancelled' && summary.paidRent === 0
+          ? 'cancelled'
+          : editingBooking.payment_status;
+
       const { data, error } = await supabase
         .from('bookings')
         .update({
@@ -753,6 +951,7 @@ export default function App() {
           check_in: nextIn,
           check_out: nextOut,
           status,
+          payment_status: nextPaymentStatus,
         })
         .eq('id', editingBooking.id)
         .eq('property_id', currentProperty.id)
@@ -761,8 +960,54 @@ export default function App() {
       if (!data || data.length === 0) {
         throw new Error('Tidak ada baris yang ter-update (cek izin RLS booking).');
       }
+
+      if (status === 'cancelled') {
+        await supabase
+          .from('booking_payments')
+          .update({ status: 'cancelled' })
+          .eq('booking_id', editingBooking.id)
+          .eq('property_id', currentProperty.id)
+          .eq('status', 'pending');
+      }
+
+      if (refundAmount > 0) {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const { data: refundLedger, error: refundLedgerErr } = await supabase
+          .from('ledger_entries')
+          .insert({
+            property_id: currentProperty.id,
+            unit_id: editingBooking.unit_id || null,
+            booking_id: editingBooking.id,
+            entry_type: 'expense',
+            category: 'lainnya',
+            amount: refundAmount,
+            entry_date: todayIso,
+            notes: `Refund cancel - ${guestName.trim()}`,
+            created_by: session.user.id,
+          })
+          .select()
+          .single();
+        if (refundLedgerErr) throw refundLedgerErr;
+
+        await supabase.from('booking_payments').insert({
+          property_id: currentProperty.id,
+          booking_id: editingBooking.id,
+          kind: 'refund',
+          label: 'Refund Pembatalan',
+          amount: refundAmount,
+          paid_at: todayIso,
+          status: 'paid',
+          ledger_entry_id: refundLedger?.id || null,
+          created_by: session.user.id,
+        });
+      }
+
       setEditingBooking(null);
-      showToast('Jadwal reservasi diperbarui.');
+      showToast(
+        refundAmount > 0
+          ? `Reservasi dibatalkan & refund ${formatRupiah(refundAmount)} dicatat.`
+          : 'Jadwal reservasi diperbarui.'
+      );
       await loadPropertyData(currentProperty.id);
     } catch (err) {
       showToast(`Gagal memperbarui reservasi: ${err.message}`, 'error');
@@ -774,10 +1019,7 @@ export default function App() {
   const ownStaffLedger = useMemo(() => {
     if (!session?.user?.id) return [];
     return ledger.filter(
-      (e) =>
-        e.created_by === session.user.id &&
-        e.entry_type === 'expense' &&
-        e.category !== 'gaji'
+      (e) => e.created_by === session.user.id && e.entry_type === 'expense' && e.category !== 'gaji'
     );
   }, [ledger, session?.user?.id]);
 
@@ -796,11 +1038,7 @@ export default function App() {
     const currentYear = String(now.getFullYear());
     const currentMonthKey = `${currentYear}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-    const totalAllocated = ownStaffBudgets.reduce(
-      (s, b) => s + Number(b.allocated_amount || 0),
-      0
-    );
-
+    const totalAllocated = ownStaffBudgets.reduce((s, b) => s + Number(b.allocated_amount || 0), 0);
     let totalSpent = 0;
     let monthlySpent = 0;
     let yearlySpent = 0;
@@ -814,8 +1052,6 @@ export default function App() {
     });
 
     const cumulativeCash = totalAllocated - totalSpent;
-    const level = cumulativeCash < 0 ? 'over' : 'ok';
-
     return {
       totalAllocated,
       totalSpent,
@@ -824,7 +1060,7 @@ export default function App() {
       expenseCount: ownStaffLedger.length,
       cumulativeCash,
       currentYear,
-      level,
+      level: cumulativeCash < 0 ? 'over' : 'ok',
     };
   }, [ownStaffBudgets, ownStaffLedger]);
 
@@ -838,15 +1074,9 @@ export default function App() {
       .map((userId) => {
         const member = propertyMembers.find((m) => m.user_id === userId);
         const memberBudgets = budgets.filter((b) => b.user_id === userId);
-        const totalAllocated = memberBudgets.reduce(
-          (s, b) => s + Number(b.allocated_amount || 0),
-          0
-        );
+        const totalAllocated = memberBudgets.reduce((s, b) => s + Number(b.allocated_amount || 0), 0);
         const memberExpenses = ledger.filter(
-          (e) =>
-            e.created_by === userId &&
-            e.entry_type === 'expense' &&
-            e.category !== 'gaji'
+          (e) => e.created_by === userId && e.entry_type === 'expense' && e.category !== 'gaji'
         );
         const totalSpent = memberExpenses.reduce((s, e) => s + Number(e.amount || 0), 0);
         return {
@@ -895,6 +1125,35 @@ export default function App() {
     });
     return { income, expense, net: income - expense };
   }, [ledger]);
+
+  const receivablesSummary = useMemo(() => {
+    let unpaidAmount = 0;
+    let unpaidCount = 0;
+    let pendingPayoutAmount = 0;
+    let pendingPayoutCount = 0;
+
+    bookings.forEach((b) => {
+      if (b.status === 'cancelled') return;
+      const summary = getBookingPaymentSummary(b);
+      if (summary.remaining <= 0) return;
+
+      if (b.payment_scheme === 'airbnb_payout' || b.payment_status === 'pending_payout') {
+        pendingPayoutAmount += summary.remaining;
+        pendingPayoutCount += 1;
+      } else {
+        unpaidAmount += summary.remaining;
+        unpaidCount += 1;
+      }
+    });
+
+    return {
+      unpaidAmount,
+      unpaidCount,
+      pendingPayoutAmount,
+      pendingPayoutCount,
+      totalPending: unpaidAmount + pendingPayoutAmount,
+    };
+  }, [bookings, getBookingPaymentSummary]);
 
   const visibleLedger = useMemo(
     () => (isStaff ? ownStaffLedger : ledger),
@@ -987,24 +1246,73 @@ export default function App() {
       return showToast('Hanya pembuat transaksi yang bisa menghapus.', 'error');
     }
     if (isOlderThanOneMonth(entry)) {
-      return showToast(
-        'Transaksi lebih dari 1 bulan sudah tutup buku dan tidak bisa dihapus.',
-        'error'
-      );
+      return showToast('Transaksi lebih dari 1 bulan sudah tutup buku dan tidak bisa dihapus.', 'error');
     }
+
+    const linkedPayments = bookingPayments.filter((p) => p.ledger_entry_id === entry.id);
+    const linkedBooking = entry.booking_id
+      ? bookings.find((b) => b.id === entry.booking_id) || null
+      : null;
+
+    const linkWarning =
+      linkedPayments.length > 0 || linkedBooking
+        ? '\nCatatan: riwayat reservasi tetap disimpan; pembayaran terkait akan direset ke pending/cancelled dan status lunas disinkronkan ulang.'
+        : '';
+
     const ok = window.confirm(
-      `Hapus transaksi "${entry.category || entry.entry_type}" (${formatRupiah(entry.amount)})?`
+      `Hapus transaksi "${entry.category || entry.entry_type}" (${formatRupiah(entry.amount)})?${linkWarning}`
     );
     if (!ok) return;
 
     try {
+      if (linkedPayments.length > 0) {
+        const nextPaymentStatus = linkedBooking?.status === 'cancelled' ? 'cancelled' : 'pending';
+        const { error: bpErr } = await supabase
+          .from('booking_payments')
+          .update({
+            ledger_entry_id: null,
+            paid_at: null,
+            status: nextPaymentStatus,
+          })
+          .eq('ledger_entry_id', entry.id)
+          .eq('property_id', currentProperty.id);
+        if (bpErr) throw bpErr;
+      }
+
       const { error } = await supabase
         .from('ledger_entries')
         .delete()
         .eq('id', entry.id)
         .eq('created_by', session.user.id);
       if (error) throw error;
-      showToast('Transaksi dihapus.');
+
+      if (linkedBooking && linkedBooking.status !== 'cancelled') {
+        const remainingPayments = bookingPayments.filter(
+          (p) =>
+            p.booking_id === linkedBooking.id &&
+            p.ledger_entry_id !== entry.id &&
+            p.status === 'paid' &&
+            (p.kind === 'rent' || p.kind === 'payout')
+        );
+        const remainingPaid = remainingPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
+        const total = Number(linkedBooking.total_amount || 0);
+        const nextBookingPaymentStatus =
+          linkedBooking.payment_scheme === 'airbnb_payout' && remainingPaid === 0
+            ? 'pending_payout'
+            : remainingPaid >= total && total > 0
+              ? 'paid'
+              : remainingPaid > 0
+                ? 'partial'
+                : 'unpaid';
+
+        await supabase
+          .from('bookings')
+          .update({ payment_status: nextBookingPaymentStatus })
+          .eq('id', linkedBooking.id)
+          .eq('property_id', currentProperty.id);
+      }
+
+      showToast('Transaksi dihapus & status pembayaran disinkronkan.');
       await loadPropertyData(currentProperty.id);
     } catch (err) {
       showToast(`Gagal menghapus transaksi: ${err.message}`, 'error');
@@ -1031,10 +1339,7 @@ export default function App() {
         full_name: profileFullName.trim(),
         phone: profilePhone.trim(),
       };
-      const { error } = await supabase
-        .from('profiles')
-        .update(payload)
-        .eq('id', session.user.id);
+      const { error } = await supabase.from('profiles').update(payload).eq('id', session.user.id);
       if (error) throw error;
       setProfilesMap((prev) => ({
         ...prev,
@@ -1070,6 +1375,77 @@ export default function App() {
     }
   };
 
+  const handleUpdatePassword = async (e) => {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      return showToast('Password baru minimal 6 karakter.', 'error');
+    }
+    if (newPassword !== confirmPassword) {
+      return showToast('Konfirmasi password baru tidak cocok.', 'error');
+    }
+    setSavingPassword(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      setNewPassword('');
+      setConfirmPassword('');
+      showToast('Password berhasil diperbarui.');
+    } catch (err) {
+      showToast(`Gagal mengubah password: ${err.message}`, 'error');
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const handleForgotPassword = async (e) => {
+    e.preventDefault();
+    const targetEmail = email.trim();
+    if (!targetEmail) {
+      return showToast('Masukkan email akun terlebih dahulu.', 'error');
+    }
+    setAuthBusy(true);
+    try {
+      const redirectTo =
+        typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
+      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+        redirectTo,
+      });
+      if (error) throw error;
+      showToast('Jika email terdaftar, tautan reset password telah dikirim ke kotak masuk.');
+      setAuthMode('login');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleCompleteRecoveryPassword = async (e) => {
+    e.preventDefault();
+    if (recoveryPassword.length < 6) {
+      return showToast('Password baru minimal 6 karakter.', 'error');
+    }
+    if (recoveryPassword !== recoveryConfirmPassword) {
+      return showToast('Konfirmasi password baru tidak cocok.', 'error');
+    }
+    setAuthBusy(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: recoveryPassword });
+      if (error) throw error;
+      setRecoveryPassword('');
+      setRecoveryConfirmPassword('');
+      setIsRecoveryMode(false);
+      if (typeof window !== 'undefined' && window.location.hash) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+      showToast('Password berhasil direset. Anda sudah masuk.');
+    } catch (err) {
+      showToast(`Gagal mengatur password baru: ${err.message}`, 'error');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const handleAuth = async (e) => {
     e.preventDefault();
     setAuthBusy(true);
@@ -1081,9 +1457,7 @@ export default function App() {
       const { error } = await fn;
       if (error) throw error;
       showToast(
-        authMode === 'login'
-          ? 'Berhasil masuk.'
-          : 'Akun dibuat. Cek email bila verifikasi aktif.'
+        authMode === 'login' ? 'Berhasil masuk.' : 'Akun dibuat. Cek email bila verifikasi aktif.'
       );
     } catch (err) {
       showToast(err.message, 'error');
@@ -1134,10 +1508,7 @@ export default function App() {
     if (!trimmed) return showToast('Nama properti tidak boleh kosong.', 'error');
     try {
       const targetProp = properties.find((p) => p.id === propId);
-      const { error } = await supabase
-        .from('properties')
-        .update({ name: trimmed })
-        .eq('id', propId);
+      const { error } = await supabase.from('properties').update({ name: trimmed }).eq('id', propId);
       if (error) throw error;
 
       if (targetProp?.business_type === 'villa') {
@@ -1266,6 +1637,8 @@ export default function App() {
       const months = isKostProperty ? Math.max(1, Number(bookingForm.billingMonths) || 1) : 1;
       const total = Number(bookingForm.totalAmount) || Number(unit?.base_rate || 0) * months;
       const deposit = Number(bookingForm.depositAmount) || 0;
+      const scheme = bookingForm.paymentScheme || 'cash_full';
+      const channel = bookingForm.channel || 'direct';
 
       const overlap =
         targetUnitId &&
@@ -1280,11 +1653,30 @@ export default function App() {
         return showToast('Tanggal bentrok dengan reservasi aktif pada unit ini.', 'error');
       }
 
+      const initialPaid =
+        scheme === 'cash_full'
+          ? bookingForm.recordInitialCash
+            ? total
+            : 0
+          : scheme === 'installment'
+            ? Math.max(0, Number(bookingForm.initialPaidAmount || 0))
+            : 0;
+
+      const paymentStatus =
+        scheme === 'airbnb_payout'
+          ? 'pending_payout'
+          : initialPaid >= total && total > 0
+            ? 'paid'
+            : initialPaid > 0
+              ? 'partial'
+              : 'unpaid';
+
+      const expectedPayoutDate =
+        scheme === 'airbnb_payout' ? addDaysIso(bookingForm.checkIn, 1) : null;
+
       const checkInDate = new Date(`${bookingForm.checkIn}T00:00:00`);
       const paidUntil = isKostProperty
-        ? new Date(checkInDate.setMonth(checkInDate.getMonth() + months))
-            .toISOString()
-            .slice(0, 10)
+        ? new Date(checkInDate.setMonth(checkInDate.getMonth() + months)).toISOString().slice(0, 10)
         : null;
 
       const { data: created, error } = await supabase
@@ -1303,30 +1695,62 @@ export default function App() {
           deposit_amount: deposit,
           deposit_status: deposit > 0 && bookingForm.recordInitialCash ? 'held' : 'unpaid',
           paid_until: paidUntil,
+          channel,
+          payment_scheme: scheme,
+          payment_status: paymentStatus,
+          expected_payout_date: expectedPayoutDate,
           created_by: session.user.id,
         })
         .select()
         .single();
       if (error) throw error;
 
-      if (bookingForm.recordInitialCash) {
-        const entries = [];
-        if (total > 0) {
-          entries.push({
+      if (initialPaid > 0) {
+        const { data: rentLedger } = await supabase
+          .from('ledger_entries')
+          .insert({
             property_id: currentProperty.id,
             unit_id: targetUnitId || null,
             booking_id: created.id,
             entry_type: 'rent_in',
             category: 'sewa',
-            amount: total,
+            amount: initialPaid,
             entry_date: bookingForm.checkIn,
             period_month: isKostProperty ? `${bookingForm.checkIn.slice(0, 7)}-01` : null,
-            notes: `Sewa ${bookingForm.guestName.trim()}`,
+            notes: `${scheme === 'installment' ? 'DP' : 'Sewa'} ${bookingForm.guestName.trim()}`,
             created_by: session.user.id,
-          });
-        }
-        if (deposit > 0) {
-          entries.push({
+          })
+          .select()
+          .single();
+
+        await supabase.from('booking_payments').insert({
+          property_id: currentProperty.id,
+          booking_id: created.id,
+          kind: 'rent',
+          label: scheme === 'installment' ? 'DP / Pembayaran Awal' : 'Cash Lunas',
+          amount: initialPaid,
+          paid_at: bookingForm.checkIn,
+          status: 'paid',
+          ledger_entry_id: rentLedger?.id || null,
+          created_by: session.user.id,
+        });
+      } else if (scheme === 'airbnb_payout' && total > 0) {
+        await supabase.from('booking_payments').insert({
+          property_id: currentProperty.id,
+          booking_id: created.id,
+          kind: 'payout',
+          label: 'Payout Airbnb H+1',
+          amount: total,
+          due_date: expectedPayoutDate,
+          status: 'pending',
+          created_by: session.user.id,
+        });
+      }
+
+      if (deposit > 0 && bookingForm.recordInitialCash) {
+        const { data: depLedger } = await supabase
+          .from('ledger_entries')
+          .insert({
             property_id: currentProperty.id,
             unit_id: targetUnitId || null,
             booking_id: created.id,
@@ -1336,12 +1760,21 @@ export default function App() {
             entry_date: bookingForm.checkIn,
             notes: `Deposit ${bookingForm.guestName.trim()}`,
             created_by: session.user.id,
-          });
-        }
-        if (entries.length > 0) {
-          const { error: ledgerErr } = await supabase.from('ledger_entries').insert(entries);
-          if (ledgerErr) throw ledgerErr;
-        }
+          })
+          .select()
+          .single();
+
+        await supabase.from('booking_payments').insert({
+          property_id: currentProperty.id,
+          booking_id: created.id,
+          kind: 'deposit',
+          label: 'Deposit Jaminan',
+          amount: deposit,
+          paid_at: bookingForm.checkIn,
+          status: 'paid',
+          ledger_entry_id: depLedger?.id || null,
+          created_by: session.user.id,
+        });
       }
 
       setBookingForm((prev) => ({
@@ -1351,6 +1784,7 @@ export default function App() {
         checkOut: '',
         totalAmount: '',
         depositAmount: '',
+        initialPaidAmount: '',
       }));
       setShowQuickModal(false);
       showToast(isKostProperty ? 'Penghuni kost tersimpan.' : 'Reservasi vila tersimpan.');
@@ -1555,11 +1989,86 @@ export default function App() {
     );
   }
 
+  if (isRecoveryMode) {
+    return (
+      <div className="min-h-[100dvh] overflow-x-hidden bg-slate-50 sm:bg-slate-200/70 flex items-center justify-center p-4 safe-top safe-bottom font-sans text-slate-900">
+        <form
+          onSubmit={handleCompleteRecoveryPassword}
+          className="w-full sm:max-w-sm bg-white rounded-3xl shadow-xl border border-slate-200/80 p-6 space-y-5"
+        >
+          <div className="flex flex-col items-center text-center space-y-2">
+            <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600">
+              <Icons.Building size={28} />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold text-slate-900">Atur Password Baru</h1>
+              <p className="text-[13px] text-slate-500 mt-1">
+                Masukkan password baru untuk memulihkan akun Anda.
+              </p>
+            </div>
+          </div>
+
+          {toast && (
+            <div
+              className={`text-[13px] p-3 rounded-xl border ${
+                toast.tone === 'error'
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}
+            >
+              {toast.message}
+            </div>
+          )}
+
+          <div className="space-y-3">
+            <input
+              type="password"
+              required
+              minLength={6}
+              placeholder="Password baru (min. 6 karakter)"
+              value={recoveryPassword}
+              onChange={(e) => setRecoveryPassword(e.target.value)}
+              className="w-full border border-slate-200 bg-slate-50 rounded-xl px-4 py-3 text-[15px] outline-none focus:bg-white focus:border-slate-400"
+            />
+            <input
+              type="password"
+              required
+              minLength={6}
+              placeholder="Konfirmasi password baru"
+              value={recoveryConfirmPassword}
+              onChange={(e) => setRecoveryConfirmPassword(e.target.value)}
+              className="w-full border border-slate-200 bg-slate-50 rounded-xl px-4 py-3 text-[15px] outline-none focus:bg-white focus:border-slate-400"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={authBusy}
+            className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl py-3 text-[15px] font-bold disabled:opacity-60"
+          >
+            {authBusy ? 'Menyimpan...' : 'Simpan Password Baru'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsRecoveryMode(false);
+              setAuthMode('login');
+            }}
+            className="w-full text-[13px] text-slate-600 font-medium underline"
+          >
+            Kembali ke halaman masuk
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   if (!session) {
     return (
       <div className="min-h-[100dvh] overflow-x-hidden bg-slate-50 sm:bg-slate-200/70 flex items-center justify-center p-4 safe-top safe-bottom font-sans text-slate-900">
         <form
-          onSubmit={handleAuth}
+          onSubmit={authMode === 'forgot' ? handleForgotPassword : handleAuth}
           className="w-full sm:max-w-sm bg-white rounded-3xl shadow-xl border border-slate-200/80 p-6 space-y-5"
         >
           <div className="flex flex-col items-center text-center space-y-2">
@@ -1571,7 +2080,9 @@ export default function App() {
               <p className="text-[13px] text-slate-500 mt-1">
                 {authMode === 'login'
                   ? 'Masuk ke akun pengelola / staff'
-                  : 'Daftar akun pengelola baru'}
+                  : authMode === 'register'
+                    ? 'Daftar akun pengelola baru'
+                    : 'Kirim tautan reset password ke email'}
               </p>
             </div>
           </div>
@@ -1597,14 +2108,16 @@ export default function App() {
               onChange={(e) => setEmail(e.target.value)}
               className="w-full border border-slate-200 bg-slate-50 rounded-xl px-4 py-3 text-[15px] outline-none focus:bg-white focus:border-slate-400"
             />
-            <input
-              type="password"
-              required
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full border border-slate-200 bg-slate-50 rounded-xl px-4 py-3 text-[15px] outline-none focus:bg-white focus:border-slate-400"
-            />
+            {authMode !== 'forgot' && (
+              <input
+                type="password"
+                required
+                placeholder="Password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full border border-slate-200 bg-slate-50 rounded-xl px-4 py-3 text-[15px] outline-none focus:bg-white focus:border-slate-400"
+              />
+            )}
           </div>
 
           <button
@@ -1612,24 +2125,71 @@ export default function App() {
             disabled={authBusy}
             className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl py-3 text-[15px] font-bold disabled:opacity-60"
           >
-            {authBusy ? 'Memproses...' : authMode === 'login' ? 'Masuk' : 'Daftar'}
+            {authBusy
+              ? 'Memproses...'
+              : authMode === 'login'
+                ? 'Masuk'
+                : authMode === 'register'
+                  ? 'Daftar'
+                  : 'Kirim Link Reset'}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}
-            className="w-full text-[13px] text-slate-600 font-medium underline"
-          >
-            {authMode === 'login' ? 'Belum punya akun? Daftar' : 'Sudah punya akun? Masuk'}
-          </button>
+          <div className="flex flex-col items-center gap-2">
+            {authMode === 'login' && (
+              <button
+                type="button"
+                onClick={() => setAuthMode('forgot')}
+                className="text-[13px] text-amber-700 font-semibold hover:underline"
+              >
+                Lupa password?
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}
+              className="w-full text-[13px] text-slate-600 font-medium underline"
+            >
+              {authMode === 'login'
+                ? 'Belum punya akun? Daftar'
+                : 'Sudah punya akun? Masuk'}
+            </button>
+          </div>
         </form>
       </div>
     );
   }
 
+  const renderPaymentBadge = (b) => {
+    if (isStaff) return null;
+    const summary = getBookingPaymentSummary(b);
+    if (b.payment_status === 'paid' || summary.isPaid) {
+      return (
+        <span className="inline-flex px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70 text-[10px] font-bold">
+          Lunas
+        </span>
+      );
+    }
+    if (b.payment_scheme === 'airbnb_payout' || b.payment_status === 'pending_payout') {
+      return (
+        <span className="inline-flex px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200/70 text-[10px] font-bold">
+          Menunggu Cair
+        </span>
+      );
+    }
+    if (summary.remaining > 0) {
+      return (
+        <span className="inline-flex px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200/70 text-[10px] font-bold">
+          Sisa {displayMoney(summary.remaining)}
+        </span>
+      );
+    }
+    return null;
+  };
+
   const renderBookingRow = (b) => {
     const unit = units.find((u) => u.id === b.unit_id);
     const label = isKostProperty ? unit?.name || 'Kamar' : currentProperty?.name || 'Vila';
+    const summary = getBookingPaymentSummary(b);
     const isHighlighted =
       selectedCalendarDate &&
       selectedCalendarDate >= b.check_in &&
@@ -1642,22 +2202,44 @@ export default function App() {
           isHighlighted ? 'bg-amber-50/80' : ''
         }`}
       >
-        <div className="min-w-0">
-          <div className="font-bold text-slate-900 truncate">
-            {b.guest_name} • {label}
+        <div className="min-w-0 space-y-0.5">
+          <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
+            <span className="truncate">
+              {b.guest_name} • {label}
+            </span>
           </div>
-          <div className="text-[13px] text-slate-500">
+          <div className="text-[12px] text-slate-500">
             {formatDate(b.check_in)} → {formatDate(b.check_out)} • {b.status}
           </div>
+          {!isStaff && (
+            <div className="flex items-center gap-1.5 pt-0.5">
+              {renderPaymentBadge(b)}
+              {b.expected_payout_date && b.payment_status === 'pending_payout' && (
+                <span className="text-[10px] text-slate-400">
+                  Est. {formatDate(b.expected_payout_date)}
+                </span>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {canEditBookings ? (
             <>
+              {!summary.isPaid && b.status !== 'cancelled' && (
+                <button
+                  type="button"
+                  onClick={() => openPaymentModal(b)}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 text-xs font-bold"
+                  title="Catat pembayaran / konfirmasi payout"
+                >
+                  {b.payment_status === 'pending_payout' ? 'Cair' : '+ Bayar'}
+                </button>
+              )}
               {b.status === 'confirmed' && (
                 <button
                   type="button"
                   onClick={() => handleUpdateBookingStatus(b.id, 'checked_in')}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
                 >
                   Check-In
                 </button>
@@ -1666,7 +2248,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleUpdateBookingStatus(b.id, 'checked_out')}
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold"
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold"
                 >
                   Check-Out
                 </button>
@@ -1705,9 +2287,7 @@ export default function App() {
               type="button"
               onClick={() => setCalendarUnitFilter('all')}
               className={`px-3 py-1.5 rounded-full text-[13px] font-bold whitespace-nowrap ${
-                calendarUnitFilter === 'all'
-                  ? 'bg-slate-900 text-white'
-                  : 'bg-slate-100 text-slate-600'
+                calendarUnitFilter === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
               }`}
             >
               Semua kamar
@@ -1718,9 +2298,7 @@ export default function App() {
                 type="button"
                 onClick={() => setCalendarUnitFilter(u.id)}
                 className={`px-3 py-1.5 rounded-full text-[13px] font-bold whitespace-nowrap ${
-                  calendarUnitFilter === u.id
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600'
+                  calendarUnitFilter === u.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
                 }`}
               >
                 {u.name}
@@ -1733,9 +2311,7 @@ export default function App() {
           <div
             style={{
               transform: `translate3d(calc(-33.333333% + ${calendarSwipeOffset}px), 0, 0)`,
-              transition: isCalendarDragging
-                ? 'none'
-                : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+              transition: isCalendarDragging ? 'none' : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
               willChange: 'transform',
             }}
             className="flex w-[300%]"
@@ -1746,9 +2322,7 @@ export default function App() {
                 meta={meta}
                 filteredCalendarBookings={filteredCalendarBookings}
                 selectedCalendarDate={selectedCalendarDate}
-                onSelectDate={(iso) =>
-                  setSelectedCalendarDate((prev) => (prev === iso ? '' : iso))
-                }
+                onSelectDate={(iso) => setSelectedCalendarDate((prev) => (prev === iso ? '' : iso))}
                 canEditBookings={canEditBookings}
                 onEditBooking={openEditBookingModal}
                 onPrevMonth={() => commitMonthStep(-1)}
@@ -1776,9 +2350,7 @@ export default function App() {
               </button>
             )}
           </div>
-          <span className="text-[13px] text-slate-400 shrink-0">
-            {displayedMonthBookings.length} data
-          </span>
+          <span className="text-[13px] text-slate-400 shrink-0">{displayedMonthBookings.length} data</span>
         </div>
 
         {displayedMonthBookings.length === 0 ? (
@@ -1831,9 +2403,7 @@ export default function App() {
                       {formatDate(e.entry_date)} • {getMemberLabel(e.created_by)}
                     </span>
                   </div>
-                  {e.notes && (
-                    <div className="text-[13px] text-slate-600 truncate mt-0.5">{e.notes}</div>
-                  )}
+                  {e.notes && <div className="text-[13px] text-slate-600 truncate mt-0.5">{e.notes}</div>}
                 </div>
                 <div
                   className={`font-bold tabular-nums shrink-0 ${
@@ -2083,9 +2653,7 @@ export default function App() {
             <li key={m.id} className="pt-3 first:pt-0 space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="font-bold text-slate-900 truncate">
-                    {getMemberLabel(m.user_id)}
-                  </div>
+                  <div className="font-bold text-slate-900 truncate">{getMemberLabel(m.user_id)}</div>
                   <div className="text-xs text-slate-500 uppercase">
                     {m.role} • {m.is_active ? 'Aktif' : 'Nonaktif'}
                   </div>
@@ -2159,6 +2727,9 @@ export default function App() {
       : guestModalType === 'confirmed'
         ? upcomingBookings
         : [];
+  const payingSummary = payingBooking
+    ? getBookingPaymentSummary(payingBooking)
+    : { list: [], paidRent: 0, remaining: 0, total: 0 };
 
   return (
     <div className="h-[100dvh] w-full overflow-hidden bg-slate-50 sm:bg-slate-200/70 sm:py-4 flex justify-center items-center font-sans text-slate-900">
@@ -2390,6 +2961,12 @@ export default function App() {
               setAccountEmail={setAccountEmail}
               savingEmail={savingEmail}
               onUpdateEmail={handleUpdateEmail}
+              newPassword={newPassword}
+              setNewPassword={setNewPassword}
+              confirmPassword={confirmPassword}
+              setConfirmPassword={setConfirmPassword}
+              savingPassword={savingPassword}
+              onUpdatePassword={handleUpdatePassword}
             />
           )}
 
@@ -2478,9 +3055,7 @@ export default function App() {
                                 )}
                               </div>
                               <div className="text-[13px] text-slate-500">
-                                {p.business_type === 'kost'
-                                  ? 'Kost · Per Kamar'
-                                  : 'Vila · Full Unit'}
+                                {p.business_type === 'kost' ? 'Kost · Per Kamar' : 'Vila · Full Unit'}
                               </div>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
@@ -2680,9 +3255,7 @@ export default function App() {
                 <div className="space-y-4">
                   <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-lg space-y-3">
                     <div>
-                      <div className="text-[13px] text-slate-400">
-                        Kas Total ({currentProperty.name})
-                      </div>
+                      <div className="text-[13px] text-slate-400">Kas Total ({currentProperty.name})</div>
                       <div className="text-3xl font-extrabold tracking-tight mt-1">
                         {displayMoney(staffBudgetSummary.cumulativeCash)}
                       </div>
@@ -2697,9 +3270,8 @@ export default function App() {
 
                   {staffBudgetSummary.level === 'over' && (
                     <div className="text-[13px] bg-rose-50 text-rose-700 border border-rose-200 p-3.5 rounded-2xl">
-                      Peringatan: kas total minus (
-                      {formatRupiah(Math.abs(staffBudgetSummary.cumulativeCash))}). Anda tetap
-                      bisa mencatat pengeluaran.
+                      Peringatan: kas total minus ({formatRupiah(Math.abs(staffBudgetSummary.cumulativeCash))}).
+                      Anda tetap bisa mencatat pengeluaran.
                     </div>
                   )}
 
@@ -2713,9 +3285,7 @@ export default function App() {
                       </div>
                     </div>
                     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4">
-                      <div className="text-[13px] text-slate-500">
-                        Seluruh Pengeluaran Dikelola
-                      </div>
+                      <div className="text-[13px] text-slate-500">Seluruh Pengeluaran Dikelola</div>
                       <div className="text-lg font-extrabold text-slate-900 mt-1">
                         {displayMoney(staffBudgetSummary.totalSpent)}
                       </div>
@@ -2733,9 +3303,7 @@ export default function App() {
                 <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <h2 className="text-[15px] font-bold text-slate-800">Riwayat Top-Up Saya</h2>
-                    <span className="text-[13px] text-slate-400">
-                      {ownStaffBudgets.length} batch
-                    </span>
+                    <span className="text-[13px] text-slate-400">{ownStaffBudgets.length} batch</span>
                   </div>
                   {ownStaffBudgets.length === 0 ? (
                     <p className="text-[15px] text-slate-400 py-6 text-center">
@@ -2776,7 +3344,7 @@ export default function App() {
                   <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-lg space-y-3.5">
                     <div>
                       <div className="text-[13px] text-slate-400">
-                        Saldo Bersih ({currentProperty.name})
+                        Saldo Bersih Kas ({currentProperty.name})
                       </div>
                       <div className="text-3xl font-extrabold tracking-tight mt-1">
                         {displayMoney(ledgerSummary.net)}
@@ -2792,7 +3360,7 @@ export default function App() {
                     <div className="pt-3.5 border-t border-slate-800 flex items-center justify-between text-[13px]">
                       <div>
                         <div className="text-xs uppercase tracking-wider text-slate-400">
-                          Pemasukan
+                          Pemasukan Kas
                         </div>
                         <div className="text-[15px] font-bold text-emerald-400 mt-0.5">
                           ↗ {displayMoney(ledgerSummary.income)}
@@ -2807,6 +3375,27 @@ export default function App() {
                         </div>
                       </div>
                     </div>
+
+                    {receivablesSummary.totalPending > 0 && (
+                      <div className="pt-3 border-t border-slate-800 grid grid-cols-2 gap-2 text-[12px]">
+                        <div className="bg-slate-800/70 rounded-xl px-3 py-2">
+                          <div className="text-slate-400">
+                            Belum Lunas ({receivablesSummary.unpaidCount})
+                          </div>
+                          <div className="font-bold text-amber-300 mt-0.5">
+                            {displayMoney(receivablesSummary.unpaidAmount)}
+                          </div>
+                        </div>
+                        <div className="bg-slate-800/70 rounded-xl px-3 py-2">
+                          <div className="text-slate-400">
+                            Menunggu Cair ({receivablesSummary.pendingPayoutCount})
+                          </div>
+                          <div className="font-bold text-sky-300 mt-0.5">
+                            {displayMoney(receivablesSummary.pendingPayoutAmount)}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-3 gap-2.5">
@@ -2945,7 +3534,7 @@ export default function App() {
             onClick={() => setGuestModalType(null)}
           >
             <div
-              className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 max-h-[75dvh] flex flex-col overflow-hidden"
+              className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 max-h-[75dvh] flex flex-col overflow-hidden safe-bottom"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
@@ -3002,6 +3591,18 @@ export default function App() {
             </div>
           </div>
         )}
+
+        <BookingPaymentModal
+          booking={payingBooking}
+          onClose={() => setPayingBooking(null)}
+          payments={payingSummary.list}
+          totalPaid={payingSummary.paidRent}
+          remaining={payingSummary.remaining}
+          form={paymentForm}
+          setForm={setPaymentForm}
+          onSubmit={handleSaveBookingPayment}
+          saving={savingPayment}
+        />
 
         <AirbnbDateRangePicker
           open={datePickerOpen}
