@@ -19,8 +19,10 @@ import LedgerEntryEditModal from './components/modals/LedgerEntryEditModal';
 import BudgetTab from './components/workspace/BudgetTab';
 import StaffOverviewTab from './components/workspace/StaffOverviewTab';
 import AccountProfilePage from './components/workspace/AccountProfilePage';
+import UpdateBanner from './components/UpdateBanner';
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
 
 function getDayGroupLabel(dateStr, todayIso) {
   if (!dateStr) return 'Tanpa tanggal';
@@ -78,7 +80,6 @@ export default function App() {
   const mainScrollRef = useRef(null);
   const touchStartYRef = useRef(null);
 
-  // Refs untuk smooth swipe kalender tanpa re-render per piksel
   const calContainerRef = useRef(null);
   const calTrackRef = useRef(null);
   const calSwipeRef = useRef({ x: 0, y: 0, active: false, locked: false, width: 360 });
@@ -95,6 +96,9 @@ export default function App() {
   const [accountPageOpen, setAccountPageOpen] = useState(false);
   const [manageMenuOpen, setManageMenuOpen] = useState(false);
   const [manageMode, setManageMode] = useState(null);
+  const [updateCheckSignal, setUpdateCheckSignal] = useState(0);
+  const [applyUpdateSignal, setApplyUpdateSignal] = useState(0);
+  const [hasPendingUpdate, setHasPendingUpdate] = useState(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [datePickerTarget, setDatePickerTarget] = useState('create');
   const [pullDistance, setPullDistance] = useState(0);
@@ -1163,7 +1167,6 @@ export default function App() {
     };
   }, [bookings, getBookingPaymentSummary]);
 
-  // Data diagram batang 5 bulan (2 bulan lalu, bulan ini, 2 bulan ke depan)
   const revenueChartData = useMemo(() => {
     const now = new Date();
     const baseYear = now.getFullYear();
@@ -2963,6 +2966,8 @@ export default function App() {
                 <div className="flex items-center gap-1.5 text-xs text-slate-500 truncate">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                   <span className="truncate">{roleLabel}</span>
+                  <span className="text-slate-300">•</span>
+                  <span className="text-slate-400">v{APP_VERSION}</span>
                 </div>
               </div>
             </div>
@@ -3004,7 +3009,7 @@ export default function App() {
                 </button>
 
                 {accountMenuOpen && (
-                  <div className="absolute right-0 mt-1.5 w-48 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-30 text-[14px]">
+                  <div className="absolute right-0 mt-1.5 w-60 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-30 text-[14px]">
                     <button
                       type="button"
                       onClick={() => {
@@ -3016,6 +3021,40 @@ export default function App() {
                     >
                       Profil & Email
                     </button>
+
+                    <div className="px-4 py-2.5 hover:bg-slate-50 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          setUpdateCheckSignal((n) => n + 1);
+                        }}
+                        className="flex-1 text-left font-semibold text-slate-700 flex items-center justify-between gap-2 min-w-0"
+                      >
+                        <span className="truncate">Cek Update</span>
+                        {hasPendingUpdate ? (
+                          <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                            Baru
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-slate-400 shrink-0">v{APP_VERSION}</span>
+                        )}
+                      </button>
+
+                      {hasPendingUpdate && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            setApplyUpdateSignal((n) => n + 1);
+                          }}
+                          className="px-2.5 py-0.5 rounded-md bg-amber-500 text-slate-950 text-[10px] font-bold shrink-0"
+                        >
+                          Perbarui
+                        </button>
+                      )}
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => {
@@ -3864,6 +3903,13 @@ export default function App() {
           salaryForm={salaryForm}
           setSalaryForm={setSalaryForm}
           onSubmitSalary={handleRecordSalary}
+        />
+
+        <UpdateBanner
+          checkSignal={updateCheckSignal}
+          applyUpdateSignal={applyUpdateSignal}
+          onCheckResult={(msg) => showToast(msg)}
+          onStateChange={({ needRefresh }) => setHasPendingUpdate(Boolean(needRefresh))}
         />
       </div>
     </div>
