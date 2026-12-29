@@ -27,7 +27,14 @@ export default function BookingPaymentModal({
   const isRentOrPayout = form.kind === 'rent' || form.kind === 'payout';
   const isOverpaying = isRentOrPayout && amountNum > remaining;
   const overpayAmount = Math.max(0, amountNum - remaining);
-  const canSubmit = !saving && amountNum > 0 && (!isOverpaying || confirmOverpay);
+  const hasValidPaidAt = Boolean(String(form?.paidAt || '').trim());
+  const canSubmit = !saving && amountNum > 0 && hasValidPaidAt && (!isOverpaying || confirmOverpay);
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+    onSubmit(e);
+  };
 
   return (
     <div
@@ -56,7 +63,7 @@ export default function BookingPaymentModal({
           </button>
         </div>
 
-        <form onSubmit={onSubmit} className="p-4 space-y-3.5 overflow-y-auto flex-1">
+        <form onSubmit={handleFormSubmit} className="p-4 space-y-3.5 overflow-y-auto flex-1">
           <div className="grid grid-cols-2 gap-2.5 text-center">
             <div className="rounded-2xl bg-emerald-50 border border-emerald-200/70 p-3">
               <div className="text-[11px] font-semibold text-emerald-700">Sudah Masuk</div>
@@ -125,7 +132,7 @@ export default function BookingPaymentModal({
               <input
                 type="date"
                 required
-                value={form.paidAt}
+                value={form.paidAt || ''}
                 onChange={(e) => setForm((prev) => ({ ...prev, paidAt: e.target.value }))}
                 className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-2.5 text-[14px]"
               />

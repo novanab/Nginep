@@ -579,6 +579,7 @@ export default function App() {
     const amt = Number(paymentForm.amount);
     if (!(amt > 0)) return showToast('Nominal harus lebih dari 0.', 'error');
 
+    const paidAtIso = String(paymentForm.paidAt || '').trim() || getLocalTodayIso();
     const isDeposit = paymentForm.kind === 'deposit';
     const prev = getBookingPaymentSummary(payingBooking);
 
@@ -596,12 +597,10 @@ export default function App() {
 
     setSavingPayment(true);
     try {
-      const noteText = [
-        paymentForm.label?.trim() || (isDeposit ? 'Deposit' : 'Pembayaran Sewa'),
-        payingBooking.guest_name,
-      ]
-        .filter(Boolean)
-        .join(' - ');
+      const labelText =
+        paymentForm.label?.trim() || (isDeposit ? 'Deposit' : 'Pembayaran Sewa');
+      const noteText = [labelText, payingBooking.guest_name].filter(Boolean).join(' - ');
+      const periodMonthIso = `${paidAtIso.slice(0, 7)}-01`;
 
       const { data: ledgerRow, error: ledgerErr } = await supabase
         .from('ledger_entries')
@@ -612,7 +611,8 @@ export default function App() {
           entry_type: isDeposit ? 'deposit_in' : 'rent_in',
           category: isDeposit ? 'deposit' : 'sewa',
           amount: amt,
-          entry_date: paymentForm.paidAt,
+          entry_date: paidAtIso,
+          period_month: periodMonthIso,
           notes: noteText,
           created_by: session.user.id,
         })
@@ -620,18 +620,37 @@ export default function App() {
         .single();
       if (ledgerErr) throw ledgerErr;
 
-      const { error: bpErr } = await supabase.from('booking_payments').insert({
-        property_id: currentProperty.id,
-        booking_id: payingBooking.id,
-        kind: paymentForm.kind,
-        label: paymentForm.label.trim() || (isDeposit ? 'Deposit' : 'Pembayaran Sewa'),
-        amount: amt,
-        paid_at: paymentForm.paidAt,
-        status: 'paid',
-        ledger_entry_id: ledgerRow?.id || null,
-        created_by: session.user.id,
-      });
-      if (bpErr) throw bpErr;
+      const pendingRow = (prev.list || []).find(
+        (p) => p.status === 'pending' && p.kind === paymentForm.kind && !p.ledger_entry_id
+      );
+
+      if (pendingRow) {
+        const { error: updErr } = await supabase
+          .from('booking_payments')
+          .update({
+            label: labelText,
+            amount: amt,
+            paid_at: paidAtIso,
+            status: 'paid',
+            ledger_entry_id: ledgerRow?.id || null,
+          })
+          .eq('id', pendingRow.id)
+          .eq('property_id', currentProperty.id);
+        if (updErr) throw updErr;
+      } else {
+        const { error: bpErr } = await supabase.from('booking_payments').insert({
+          property_id: currentProperty.id,
+          booking_id: payingBooking.id,
+          kind: paymentForm.kind,
+          label: labelText,
+          amount: amt,
+          paid_at: paidAtIso,
+          status: 'paid',
+          ledger_entry_id: ledgerRow?.id || null,
+          created_by: session.user.id,
+        });
+        if (bpErr) throw bpErr;
+      }
 
       if (!isDeposit) {
         const nextTotalPaid = prev.paidRent + amt;
