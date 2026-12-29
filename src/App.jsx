@@ -108,6 +108,8 @@ export default function App() {
   });
   const earningAnimatingRef = useRef(false);
   const earningPendingResetRef = useRef(false);
+  const earningDragOffsetRef = useRef(0);
+  const earningRafRef = useRef(null);
   const earningFallbackTimerRef = useRef(null);
 
   const calContainerRef = useRef(null);
@@ -295,16 +297,32 @@ export default function App() {
   }, []);
 
   const applyEarningTrackTransform = useCallback(
-    (extraPx, withTransition) => {
+    (extraPx, mode = 'none') => {
       const el = earningTrackRef.current;
       if (!el) return;
       const basePx = -1 * getEarningColWidth();
-      el.style.transition = withTransition
-        ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)'
-        : 'none';
+      if (mode === 'glide') {
+        el.style.transition = 'transform 320ms cubic-bezier(0.16, 1, 0.3, 1)';
+      } else if (mode === 'spring') {
+        el.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)';
+      } else {
+        el.style.transition = 'none';
+      }
       el.style.transform = `translate3d(${basePx + extraPx}px, 0, 0)`;
     },
     [getEarningColWidth]
+  );
+
+  const scheduleEarningTransform = useCallback(
+    (px) => {
+      earningDragOffsetRef.current = px;
+      if (earningRafRef.current) return;
+      earningRafRef.current = requestAnimationFrame(() => {
+        earningRafRef.current = null;
+        applyEarningTrackTransform(earningDragOffsetRef.current, 'none');
+      });
+    },
+    [applyEarningTrackTransform]
   );
 
   useEffect(() => {
@@ -312,6 +330,7 @@ export default function App() {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (calFallbackTimerRef.current) clearTimeout(calFallbackTimerRef.current);
       if (earningFallbackTimerRef.current) clearTimeout(earningFallbackTimerRef.current);
+      if (earningRafRef.current) cancelAnimationFrame(earningRafRef.current);
     };
   }, []);
 
@@ -323,9 +342,10 @@ export default function App() {
 
   useLayoutEffect(() => {
     if (activeTab !== 'overview') return;
-    applyEarningTrackTransform(0, false);
-    earningPendingResetRef.current = false;
+    earningDragOffsetRef.current = 0;
     earningAnimatingRef.current = false;
+    earningPendingResetRef.current = false;
+    applyEarningTrackTransform(0, 'none');
   }, [activeTab, revenueChartOffset, applyEarningTrackTransform]);
 
   useEffect(() => {
@@ -333,7 +353,7 @@ export default function App() {
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       if (!earningAnimatingRef.current && !earningSwipeRef.current.active) {
-        applyEarningTrackTransform(0, false);
+        applyEarningTrackTransform(0, 'none');
       }
     });
     ro.observe(el);
@@ -691,19 +711,14 @@ export default function App() {
   };
 
   const commitEarningStep = useCallback(
-    (dir) => {
+    (dirOrSteps) => {
       const el = earningTrackRef.current;
       if (!el) return;
-
-      if (earningAnimatingRef.current && !earningPendingResetRef.current) {
-        earningPendingResetRef.current = true;
-        if (earningFallbackTimerRef.current) clearTimeout(earningFallbackTimerRef.current);
-        setRevenueChartOffset((prev) => prev + dir);
-        setSelectedRevenueMonthKey(null);
-        return;
-      }
+      const steps = Math.max(-2, Math.min(2, Math.trunc(dirOrSteps)));
+      if (steps === 0) return;
 
       const stepPx = getEarningColWidth();
+      if (earningFallbackTimerRef.current) clearTimeout(earningFallbackTimerRef.current);
       earningAnimatingRef.current = true;
       earningPendingResetRef.current = false;
 
@@ -714,7 +729,7 @@ export default function App() {
         el.removeEventListener('transitionend', onEnd);
         if (earningFallbackTimerRef.current) clearTimeout(earningFallbackTimerRef.current);
         earningPendingResetRef.current = true;
-        setRevenueChartOffset((prev) => prev + dir);
+        setRevenueChartOffset((prev) => prev + steps);
         setSelectedRevenueMonthKey(null);
       };
       const onEnd = (e) => {
@@ -722,15 +737,19 @@ export default function App() {
       };
 
       el.addEventListener('transitionend', onEnd);
-      earningFallbackTimerRef.current = window.setTimeout(finish, 300);
-      applyEarningTrackTransform(-dir * stepPx, true);
+      earningFallbackTimerRef.current = window.setTimeout(finish, 340);
+      applyEarningTrackTransform(-steps * stepPx, 'glide');
     },
     [getEarningColWidth, applyEarningTrackTransform]
   );
 
   const handleEarningTouchStart = (e) => {
-    if (earningAnimatingRef.current) return;
     const t = e.touches[0];
+    if (earningRafRef.current) {
+      cancelAnimationFrame(earningRafRef.current);
+      earningRafRef.current = null;
+    }
+    earningAnimatingRef.current = false;
     earningSwipeRef.current = {
       x: t.clientX,
       y: t.clientY,
@@ -739,19 +758,19 @@ export default function App() {
       colWidth: getEarningColWidth(),
       swiped: false,
     };
-    applyEarningTrackTransform(0, false);
+    applyEarningTrackTransform(0, 'none');
     touchStartYRef.current = null;
     setPullDistance(0);
   };
 
   const handleEarningTouchMove = (e) => {
-    if (!earningSwipeRef.current.active || earningAnimatingRef.current) return;
+    if (!earningSwipeRef.current.active) return;
     const t = e.touches[0];
     const dx = t.clientX - earningSwipeRef.current.x;
     const dy = t.clientY - earningSwipeRef.current.y;
 
-    if (!earningSwipeRef.current.locked && Math.hypot(dx, dy) > 8) {
-      earningSwipeRef.current.locked = Math.abs(dx) > Math.abs(dy) * 1.15;
+    if (!earningSwipeRef.current.locked && Math.hypot(dx, dy) > 6) {
+      earningSwipeRef.current.locked = Math.abs(dx) > Math.abs(dy) * 1.1;
       if (!earningSwipeRef.current.locked) {
         earningSwipeRef.current.active = false;
         return;
@@ -760,24 +779,36 @@ export default function App() {
     }
 
     if (earningSwipeRef.current.locked) {
-      const maxOffset = earningSwipeRef.current.colWidth * 1.15;
-      const clamped = Math.max(-maxOffset, Math.min(maxOffset, dx));
-      applyEarningTrackTransform(clamped, false);
+      const colW = earningSwipeRef.current.colWidth;
+      const limit = colW * 1.35;
+      const damped =
+        Math.abs(dx) <= limit
+          ? dx
+          : Math.sign(dx) * (limit + (Math.abs(dx) - limit) * 0.25);
+      scheduleEarningTransform(damped);
     }
   };
 
   const handleEarningTouchEnd = (e) => {
-    if (!earningSwipeRef.current.active || earningAnimatingRef.current) return;
+    if (!earningSwipeRef.current.active) return;
     const t = e.changedTouches[0];
     const dx = t.clientX - earningSwipeRef.current.x;
     const { colWidth, locked } = earningSwipeRef.current;
     earningSwipeRef.current.active = false;
 
-    const threshold = Math.max(24, colWidth * 0.45);
-    if (locked && Math.abs(dx) >= threshold) {
+    if (!locked) {
+      applyEarningTrackTransform(0, 'spring');
+      return;
+    }
+
+    const rawSteps = -dx / colWidth;
+    const steps = Math.max(-2, Math.min(2, Math.round(rawSteps)));
+    if (steps !== 0) {
+      commitEarningStep(steps);
+    } else if (Math.abs(dx) > colWidth * 0.28) {
       commitEarningStep(dx < 0 ? 1 : -1);
     } else {
-      applyEarningTrackTransform(0, true);
+      applyEarningTrackTransform(0, 'spring');
     }
   };
 
@@ -2746,7 +2777,7 @@ export default function App() {
                 <div className="w-full flex-1 flex items-end justify-center">
                   <div
                     style={{ height: total > 0 ? `${Math.max(8, totalPct)}%` : '3px' }}
-                    className="w-7 sm:w-8 rounded-t-lg overflow-hidden flex flex-col-reverse transition-[height] duration-150 bg-slate-100"
+                    className="w-7 sm:w-8 rounded-t-lg overflow-hidden flex flex-col-reverse bg-slate-100"
                   >
                     {m.paid > 0 && (
                       <div style={{ height: `${paidPct}%` }} className="w-full bg-emerald-500" />
