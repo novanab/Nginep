@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './lib/supabase';
 import { Icons } from './components/Icons';
 import {
@@ -107,6 +107,7 @@ export default function App() {
     swiped: false,
   });
   const earningAnimatingRef = useRef(false);
+  const earningPendingResetRef = useRef(false);
   const earningFallbackTimerRef = useRef(null);
 
   const calContainerRef = useRef(null);
@@ -299,7 +300,7 @@ export default function App() {
       if (!el) return;
       const basePx = -1 * getEarningColWidth();
       el.style.transition = withTransition
-        ? 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)'
+        ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)'
         : 'none';
       el.style.transform = `translate3d(${basePx + extraPx}px, 0, 0)`;
     },
@@ -320,11 +321,24 @@ export default function App() {
     }
   }, [activeTab, calendarMonthOffset, applyTrackTransform]);
 
-  useEffect(() => {
-    if (activeTab === 'overview') {
-      applyEarningTrackTransform(0, false);
-    }
+  useLayoutEffect(() => {
+    if (activeTab !== 'overview') return;
+    applyEarningTrackTransform(0, false);
+    earningPendingResetRef.current = false;
+    earningAnimatingRef.current = false;
   }, [activeTab, revenueChartOffset, applyEarningTrackTransform]);
+
+  useEffect(() => {
+    const el = earningContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (!earningAnimatingRef.current && !earningSwipeRef.current.active) {
+        applyEarningTrackTransform(0, false);
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [applyEarningTrackTransform]);
 
   useEffect(() => {
     if (!manageMenuOpen && !accountMenuOpen) return;
@@ -679,9 +693,19 @@ export default function App() {
   const commitEarningStep = useCallback(
     (dir) => {
       const el = earningTrackRef.current;
-      if (!el || earningAnimatingRef.current) return;
+      if (!el) return;
+
+      if (earningAnimatingRef.current && !earningPendingResetRef.current) {
+        earningPendingResetRef.current = true;
+        if (earningFallbackTimerRef.current) clearTimeout(earningFallbackTimerRef.current);
+        setRevenueChartOffset((prev) => prev + dir);
+        setSelectedRevenueMonthKey(null);
+        return;
+      }
+
       const stepPx = getEarningColWidth();
       earningAnimatingRef.current = true;
+      earningPendingResetRef.current = false;
 
       let finished = false;
       const finish = () => {
@@ -689,19 +713,16 @@ export default function App() {
         finished = true;
         el.removeEventListener('transitionend', onEnd);
         if (earningFallbackTimerRef.current) clearTimeout(earningFallbackTimerRef.current);
+        earningPendingResetRef.current = true;
         setRevenueChartOffset((prev) => prev + dir);
         setSelectedRevenueMonthKey(null);
-        requestAnimationFrame(() => {
-          applyEarningTrackTransform(0, false);
-          earningAnimatingRef.current = false;
-        });
       };
       const onEnd = (e) => {
         if (e.target === el && e.propertyName === 'transform') finish();
       };
 
       el.addEventListener('transitionend', onEnd);
-      earningFallbackTimerRef.current = window.setTimeout(finish, 260);
+      earningFallbackTimerRef.current = window.setTimeout(finish, 300);
       applyEarningTrackTransform(-dir * stepPx, true);
     },
     [getEarningColWidth, applyEarningTrackTransform]
@@ -1348,7 +1369,6 @@ export default function App() {
     const months = [];
     const byKey = {};
 
-    // 7 bulan (-3..+3): 5 bulan tampil di tengah, 1 bulan di tiap sisi siap masuk saat digeser
     for (let offset = -3; offset <= 3; offset += 1) {
       const d = new Date(baseYear, baseMonth + offset, 1);
       const y = d.getFullYear();
@@ -2690,7 +2710,6 @@ export default function App() {
           ref={earningTrackRef}
           style={{
             width: '140%',
-            transform: 'translate3d(-14.285714%, 0, 0)',
             willChange: 'transform',
           }}
           className="flex items-end h-36 pb-2"
@@ -2727,7 +2746,7 @@ export default function App() {
                 <div className="w-full flex-1 flex items-end justify-center">
                   <div
                     style={{ height: total > 0 ? `${Math.max(8, totalPct)}%` : '3px' }}
-                    className="w-7 sm:w-8 rounded-t-lg overflow-hidden flex flex-col-reverse transition-all duration-300 bg-slate-100"
+                    className="w-7 sm:w-8 rounded-t-lg overflow-hidden flex flex-col-reverse transition-[height] duration-150 bg-slate-100"
                   >
                     {m.paid > 0 && (
                       <div style={{ height: `${paidPct}%` }} className="w-full bg-emerald-500" />
