@@ -98,7 +98,14 @@ export default function App() {
 
   const earningContainerRef = useRef(null);
   const earningTrackRef = useRef(null);
-  const earningSwipeRef = useRef({ x: 0, y: 0, active: false, locked: false, width: 320, swiped: false });
+  const earningSwipeRef = useRef({
+    x: 0,
+    y: 0,
+    active: false,
+    locked: false,
+    colWidth: 64,
+    swiped: false,
+  });
   const earningAnimatingRef = useRef(false);
   const earningFallbackTimerRef = useRef(null);
 
@@ -281,14 +288,23 @@ export default function App() {
     el.style.transform = `translate3d(calc(-33.333333% + ${offsetPx}px), 0, 0)`;
   }, []);
 
-  const applyEarningTrackTransform = useCallback((offsetPx, withTransition) => {
-    const el = earningTrackRef.current;
-    if (!el) return;
-    el.style.transition = withTransition
-      ? 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)'
-      : 'none';
-    el.style.transform = `translate3d(calc(-33.333333% + ${offsetPx}px), 0, 0)`;
+  const getEarningColWidth = useCallback(() => {
+    const w = earningContainerRef.current?.clientWidth || 320;
+    return w / 5;
   }, []);
+
+  const applyEarningTrackTransform = useCallback(
+    (extraPx, withTransition) => {
+      const el = earningTrackRef.current;
+      if (!el) return;
+      const basePx = -1 * getEarningColWidth();
+      el.style.transition = withTransition
+        ? 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)'
+        : 'none';
+      el.style.transform = `translate3d(${basePx + extraPx}px, 0, 0)`;
+    },
+    [getEarningColWidth]
+  );
 
   useEffect(() => {
     return () => {
@@ -664,7 +680,7 @@ export default function App() {
     (dir) => {
       const el = earningTrackRef.current;
       if (!el || earningAnimatingRef.current) return;
-      const width = earningContainerRef.current?.clientWidth || 320;
+      const stepPx = getEarningColWidth();
       earningAnimatingRef.current = true;
 
       let finished = false;
@@ -675,7 +691,10 @@ export default function App() {
         if (earningFallbackTimerRef.current) clearTimeout(earningFallbackTimerRef.current);
         setRevenueChartOffset((prev) => prev + dir);
         setSelectedRevenueMonthKey(null);
-        earningAnimatingRef.current = false;
+        requestAnimationFrame(() => {
+          applyEarningTrackTransform(0, false);
+          earningAnimatingRef.current = false;
+        });
       };
       const onEnd = (e) => {
         if (e.target === el && e.propertyName === 'transform') finish();
@@ -683,9 +702,9 @@ export default function App() {
 
       el.addEventListener('transitionend', onEnd);
       earningFallbackTimerRef.current = window.setTimeout(finish, 260);
-      applyEarningTrackTransform(-dir * width, true);
+      applyEarningTrackTransform(-dir * stepPx, true);
     },
-    [applyEarningTrackTransform]
+    [getEarningColWidth, applyEarningTrackTransform]
   );
 
   const handleEarningTouchStart = (e) => {
@@ -696,7 +715,7 @@ export default function App() {
       y: t.clientY,
       active: true,
       locked: false,
-      width: earningContainerRef.current?.clientWidth || 320,
+      colWidth: getEarningColWidth(),
       swiped: false,
     };
     applyEarningTrackTransform(0, false);
@@ -720,7 +739,7 @@ export default function App() {
     }
 
     if (earningSwipeRef.current.locked) {
-      const maxOffset = earningSwipeRef.current.width * 0.92;
+      const maxOffset = earningSwipeRef.current.colWidth * 1.15;
       const clamped = Math.max(-maxOffset, Math.min(maxOffset, dx));
       applyEarningTrackTransform(clamped, false);
     }
@@ -730,10 +749,10 @@ export default function App() {
     if (!earningSwipeRef.current.active || earningAnimatingRef.current) return;
     const t = e.changedTouches[0];
     const dx = t.clientX - earningSwipeRef.current.x;
-    const { width, locked } = earningSwipeRef.current;
+    const { colWidth, locked } = earningSwipeRef.current;
     earningSwipeRef.current.active = false;
 
-    const threshold = Math.min(80, width * 0.22);
+    const threshold = Math.max(24, colWidth * 0.45);
     if (locked && Math.abs(dx) >= threshold) {
       commitEarningStep(dx < 0 ? 1 : -1);
     } else {
@@ -1322,73 +1341,59 @@ export default function App() {
     };
   }, [bookings, getBookingPaymentSummary]);
 
-  const buildRevenueWindow = useCallback(
-    (offsetVal) => {
-      const nowLocal = new Date();
-      const baseYear = nowLocal.getFullYear();
-      const baseMonth = nowLocal.getMonth() + offsetVal;
-      const months = [];
-      const byKey = {};
+  const revenueChartData = useMemo(() => {
+    const nowLocal = new Date();
+    const baseYear = nowLocal.getFullYear();
+    const baseMonth = nowLocal.getMonth() + revenueChartOffset;
+    const months = [];
+    const byKey = {};
 
-      for (let offset = -2; offset <= 2; offset += 1) {
-        const d = new Date(baseYear, baseMonth + offset, 1);
-        const y = d.getFullYear();
-        const m = d.getMonth();
-        const key = `${y}-${String(m + 1).padStart(2, '0')}`;
-        const row = {
-          key,
-          label: SHORT_MONTHS[m],
-          yearShort: String(y).slice(-2),
-          isCurrent: d.getFullYear() === nowLocal.getFullYear() && d.getMonth() === nowLocal.getMonth(),
-          paid: 0,
-          upcoming: 0,
-        };
-        months.push(row);
-        byKey[key] = row;
+    // 7 bulan (-3..+3): 5 bulan tampil di tengah, 1 bulan di tiap sisi siap masuk saat digeser
+    for (let offset = -3; offset <= 3; offset += 1) {
+      const d = new Date(baseYear, baseMonth + offset, 1);
+      const y = d.getFullYear();
+      const m = d.getMonth();
+      const key = `${y}-${String(m + 1).padStart(2, '0')}`;
+      const row = {
+        key,
+        label: SHORT_MONTHS[m],
+        yearShort: String(y).slice(-2),
+        isCurrent: d.getFullYear() === nowLocal.getFullYear() && d.getMonth() === nowLocal.getMonth(),
+        paid: 0,
+        upcoming: 0,
+      };
+      months.push(row);
+      byKey[key] = row;
+    }
+
+    ledger.forEach((e) => {
+      if (e.entry_type !== 'rent_in' && e.entry_type !== 'deposit_in') return;
+      const km = getYearMonthKey(e.entry_date || e.created_at);
+      if (km?.monthKey && byKey[km.monthKey]) {
+        byKey[km.monthKey].paid += Number(e.amount || 0);
       }
+    });
 
-      ledger.forEach((e) => {
-        if (e.entry_type !== 'rent_in' && e.entry_type !== 'deposit_in') return;
-        const km = getYearMonthKey(e.entry_date || e.created_at);
-        if (km?.monthKey && byKey[km.monthKey]) {
-          byKey[km.monthKey].paid += Number(e.amount || 0);
-        }
-      });
+    bookings.forEach((b) => {
+      if (b.status === 'cancelled') return;
+      const summary = getBookingPaymentSummary(b);
+      if (summary.remaining <= 0) return;
+      const refDate =
+        b.payment_scheme === 'airbnb_payout' && b.expected_payout_date
+          ? b.expected_payout_date
+          : b.check_in;
+      const km = getYearMonthKey(refDate);
+      if (km?.monthKey && byKey[km.monthKey]) {
+        byKey[km.monthKey].upcoming += summary.remaining;
+      }
+    });
 
-      bookings.forEach((b) => {
-        if (b.status === 'cancelled') return;
-        const summary = getBookingPaymentSummary(b);
-        if (summary.remaining <= 0) return;
-        const refDate =
-          b.payment_scheme === 'airbnb_payout' && b.expected_payout_date
-            ? b.expected_payout_date
-            : b.check_in;
-        const km = getYearMonthKey(refDate);
-        if (km?.monthKey && byKey[km.monthKey]) {
-          byKey[km.monthKey].upcoming += summary.remaining;
-        }
-      });
-
-      const totalPaid = months.reduce((s, m) => s + m.paid, 0);
-      const totalUpcoming = months.reduce((s, m) => s + m.upcoming, 0);
-      const maxTotal = Math.max(1, ...months.map((m) => m.paid + m.upcoming));
-      return { months, totalPaid, totalUpcoming, maxTotal };
-    },
-    [ledger, bookings, getBookingPaymentSummary]
-  );
-
-  const prevRevenueChartData = useMemo(
-    () => buildRevenueWindow(revenueChartOffset - 1),
-    [buildRevenueWindow, revenueChartOffset]
-  );
-  const revenueChartData = useMemo(
-    () => buildRevenueWindow(revenueChartOffset),
-    [buildRevenueWindow, revenueChartOffset]
-  );
-  const nextRevenueChartData = useMemo(
-    () => buildRevenueWindow(revenueChartOffset + 1),
-    [buildRevenueWindow, revenueChartOffset]
-  );
+    const visibleMonths = months.slice(1, 6);
+    const totalPaid = visibleMonths.reduce((s, m) => s + m.paid, 0);
+    const totalUpcoming = visibleMonths.reduce((s, m) => s + m.upcoming, 0);
+    const maxTotal = Math.max(1, ...months.map((m) => m.paid + m.upcoming));
+    return { months, visibleMonths, totalPaid, totalUpcoming, maxTotal };
+  }, [ledger, bookings, revenueChartOffset, getBookingPaymentSummary]);
 
   const activeEarningSummary = useMemo(() => {
     if (selectedRevenueMonthKey) {
@@ -2609,79 +2614,12 @@ export default function App() {
     );
   };
 
-  const renderRevenuePanel = (windowData, panelKey) => (
-    <div key={panelKey} className="w-1/3 shrink-0 grid grid-cols-5 gap-1.5 items-end h-36 pb-2">
-      {windowData.months.map((m) => {
-        const total = m.paid + m.upcoming;
-        const totalPct = Math.round((total / windowData.maxTotal) * 100);
-        const paidPct = total > 0 ? (m.paid / total) * 100 : 0;
-        const upcomingPct = total > 0 ? (m.upcoming / total) * 100 : 0;
-        const isSelected = selectedRevenueMonthKey === m.key;
-
-        return (
-          <button
-            key={m.key}
-            type="button"
-            onClick={() => {
-              if (earningSwipeRef.current.swiped) {
-                earningSwipeRef.current.swiped = false;
-                return;
-              }
-              setSelectedRevenueMonthKey((prev) => (prev === m.key ? null : m.key));
-            }}
-            className={`flex flex-col items-center justify-end h-full gap-1 min-w-0 rounded-xl px-1 py-1 transition ${
-              isSelected
-                ? 'bg-emerald-50/80 ring-1 ring-emerald-500/40'
-                : 'hover:bg-slate-50'
-            }`}
-            title={`Lihat earning ${m.label} ${m.yearShort}`}
-          >
-            <div className="text-[10px] font-bold text-slate-500 tabular-nums truncate w-full text-center">
-              {total > 0 ? (hideAmounts ? '•••' : formatCompactRp(total)) : '-'}
-            </div>
-            <div className="w-full flex-1 flex items-end justify-center">
-              <div
-                style={{ height: total > 0 ? `${Math.max(8, totalPct)}%` : '3px' }}
-                className="w-7 sm:w-8 rounded-t-lg overflow-hidden flex flex-col-reverse transition-all duration-300 bg-slate-100"
-              >
-                {m.paid > 0 && (
-                  <div
-                    style={{ height: `${paidPct}%` }}
-                    className="w-full bg-emerald-500"
-                  />
-                )}
-                {m.upcoming > 0 && (
-                  <div
-                    style={{ height: `${upcomingPct}%` }}
-                    className="w-full bg-emerald-200"
-                  />
-                )}
-              </div>
-            </div>
-            <div
-              className={`text-[11px] font-bold truncate ${
-                isSelected
-                  ? 'text-emerald-700 underline underline-offset-2'
-                  : m.isCurrent
-                    ? 'text-slate-900'
-                    : 'text-slate-400'
-              }`}
-            >
-              {m.label} {m.yearShort}
-            </div>
-          </button>
-        );
-      })}
-    </div>
-  );
-
   const revenueChartCard = (
     <div
-      ref={earningContainerRef}
       onTouchStart={handleEarningTouchStart}
       onTouchMove={handleEarningTouchMove}
       onTouchEnd={handleEarningTouchEnd}
-      className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3 touch-pan-y overscroll-x-contain select-none overflow-hidden"
+      className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3 touch-pan-y overscroll-x-contain select-none"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -2747,18 +2685,72 @@ export default function App() {
         )}
       </div>
 
-      <div className="pt-2 overflow-hidden border-b border-slate-100">
+      <div ref={earningContainerRef} className="pt-2 overflow-hidden border-b border-slate-100">
         <div
           ref={earningTrackRef}
           style={{
-            transform: 'translate3d(-33.333333%, 0, 0)',
+            width: '140%',
+            transform: 'translate3d(-14.285714%, 0, 0)',
             willChange: 'transform',
           }}
-          className="flex w-[300%]"
+          className="flex items-end h-36 pb-2"
         >
-          {renderRevenuePanel(prevRevenueChartData, `prev-${revenueChartOffset}`)}
-          {renderRevenuePanel(revenueChartData, `curr-${revenueChartOffset}`)}
-          {renderRevenuePanel(nextRevenueChartData, `next-${revenueChartOffset}`)}
+          {revenueChartData.months.map((m) => {
+            const total = m.paid + m.upcoming;
+            const totalPct = Math.round((total / revenueChartData.maxTotal) * 100);
+            const paidPct = total > 0 ? (m.paid / total) * 100 : 0;
+            const upcomingPct = total > 0 ? (m.upcoming / total) * 100 : 0;
+            const isSelected = selectedRevenueMonthKey === m.key;
+
+            return (
+              <button
+                key={m.key}
+                type="button"
+                onClick={() => {
+                  if (earningSwipeRef.current.swiped) {
+                    earningSwipeRef.current.swiped = false;
+                    return;
+                  }
+                  setSelectedRevenueMonthKey((prev) => (prev === m.key ? null : m.key));
+                }}
+                style={{ width: '14.285714%' }}
+                className={`shrink-0 flex flex-col items-center justify-end h-full gap-1 min-w-0 rounded-xl px-1 py-1 transition ${
+                  isSelected
+                    ? 'bg-emerald-50/80 ring-1 ring-emerald-500/40'
+                    : 'hover:bg-slate-50'
+                }`}
+                title={`Lihat earning ${m.label} ${m.yearShort}`}
+              >
+                <div className="text-[10px] font-bold text-slate-500 tabular-nums truncate w-full text-center">
+                  {total > 0 ? (hideAmounts ? '•••' : formatCompactRp(total)) : '-'}
+                </div>
+                <div className="w-full flex-1 flex items-end justify-center">
+                  <div
+                    style={{ height: total > 0 ? `${Math.max(8, totalPct)}%` : '3px' }}
+                    className="w-7 sm:w-8 rounded-t-lg overflow-hidden flex flex-col-reverse transition-all duration-300 bg-slate-100"
+                  >
+                    {m.paid > 0 && (
+                      <div style={{ height: `${paidPct}%` }} className="w-full bg-emerald-500" />
+                    )}
+                    {m.upcoming > 0 && (
+                      <div style={{ height: `${upcomingPct}%` }} className="w-full bg-emerald-200" />
+                    )}
+                  </div>
+                </div>
+                <div
+                  className={`text-[11px] font-bold truncate ${
+                    isSelected
+                      ? 'text-emerald-700 underline underline-offset-2'
+                      : m.isCurrent
+                        ? 'text-slate-900'
+                        : 'text-slate-400'
+                  }`}
+                >
+                  {m.label} {m.yearShort}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>
