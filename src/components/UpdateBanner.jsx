@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { Icons } from './Icons';
 
@@ -9,6 +9,8 @@ export default function UpdateBanner({
   onStateChange,
 }) {
   const registrationRef = useRef(null);
+  const applyingRef = useRef(false);
+  const [applying, setApplying] = useState(false);
 
   const {
     needRefresh: [needRefresh, setNeedRefresh],
@@ -25,8 +27,41 @@ export default function UpdateBanner({
   });
 
   useEffect(() => {
-    onStateChange?.({ needRefresh });
-  }, [needRefresh, onStateChange]);
+    onStateChange?.({ needRefresh, applying });
+  }, [needRefresh, applying, onStateChange]);
+
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    let reloaded = false;
+    const onControllerChange = () => {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+    return () => {
+      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+    };
+  }, []);
+
+  const handleApplyUpdate = useCallback(async () => {
+    if (applyingRef.current) return;
+    applyingRef.current = true;
+    setApplying(true);
+
+    const fallbackTimer = window.setTimeout(() => {
+      window.location.reload();
+    }, 2000);
+
+    try {
+      await updateServiceWorker(true);
+    } catch {
+      window.clearTimeout(fallbackTimer);
+      applyingRef.current = false;
+      setApplying(false);
+      window.location.reload();
+    }
+  }, [updateServiceWorker]);
 
   useEffect(() => {
     if (!checkSignal) return;
@@ -37,9 +72,11 @@ export default function UpdateBanner({
     }
     reg
       .update()
-      .then(() => {
+      .then((updatedReg) => {
+        const activeReg = updatedReg || reg;
+        const hasWaiting = Boolean(activeReg.waiting || activeReg.installing);
         onCheckResult?.(
-          reg.waiting ? 'Pembaruan ditemukan.' : 'Aplikasi sudah menggunakan versi terbaru.'
+          hasWaiting ? 'Pembaruan ditemukan.' : 'Aplikasi sudah menggunakan versi terbaru.'
         );
       })
       .catch(() => {
@@ -49,8 +86,8 @@ export default function UpdateBanner({
 
   useEffect(() => {
     if (!applyUpdateSignal) return;
-    updateServiceWorker(true);
-  }, [applyUpdateSignal, updateServiceWorker]);
+    handleApplyUpdate();
+  }, [applyUpdateSignal, handleApplyUpdate]);
 
   if (!needRefresh) return null;
 
@@ -59,22 +96,26 @@ export default function UpdateBanner({
       <div className="min-w-0">
         <div className="text-[13px] font-bold">Pembaruan aplikasi siap</div>
         <div className="text-[11px] text-slate-300 truncate">
-          Muat ulang untuk menerapkan perubahan terbaru.
+          {applying
+            ? 'Menerapkan pembaruan dan memuat ulang...'
+            : 'Muat ulang untuk menerapkan perubahan terbaru.'}
         </div>
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
-          onClick={() => updateServiceWorker(true)}
-          className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[12px] font-bold transition"
+          disabled={applying}
+          onClick={handleApplyUpdate}
+          className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-[12px] font-bold transition"
         >
-          Perbarui
+          {applying ? 'Memperbarui...' : 'Perbarui'}
         </button>
         <button
           type="button"
+          disabled={applying}
           onClick={() => setNeedRefresh(false)}
-          className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+          className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-40"
           aria-label="Tutup notifikasi"
         >
           {Icons?.X ? <Icons.X size={15} /> : <span className="text-xs font-bold px-1">x</span>}

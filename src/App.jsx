@@ -121,6 +121,8 @@ export default function App() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [showTopUpForm, setShowTopUpForm] = useState(false);
   const [topUpHistoryFilter, setTopUpHistoryFilter] = useState('all');
+  const [revenueChartOffset, setRevenueChartOffset] = useState(0);
+  const [selectedRevenueMonthKey, setSelectedRevenueMonthKey] = useState(null);
   const [hideAmounts, setHideAmounts] = useState(() => {
     try {
       return localStorage.getItem('catat_homestay_hide_amounts') === '1';
@@ -655,6 +657,8 @@ export default function App() {
       setSelectedCalendarDate('');
       setShowTopUpForm(false);
       setTopUpHistoryFilter('all');
+      setRevenueChartOffset(0);
+      setSelectedRevenueMonthKey(null);
       setHistoryVisibleCount(20);
       loadPropertyData(selectedPropertyId);
     }
@@ -1211,7 +1215,7 @@ export default function App() {
   const revenueChartData = useMemo(() => {
     const now = new Date();
     const baseYear = now.getFullYear();
-    const baseMonth = now.getMonth();
+    const baseMonth = now.getMonth() + revenueChartOffset;
     const months = [];
     const byKey = {};
 
@@ -1223,9 +1227,9 @@ export default function App() {
       const row = {
         key,
         label: SHORT_MONTHS[m],
-        isCurrent: offset === 0,
-        cashIn: 0,
-        pendingOta: 0,
+        yearShort: String(y).slice(-2),
+        isCurrent: d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth(),
+        paid: 0,
         upcoming: 0,
       };
       months.push(row);
@@ -1236,7 +1240,7 @@ export default function App() {
       if (e.entry_type !== 'rent_in' && e.entry_type !== 'deposit_in') return;
       const km = getYearMonthKey(e.entry_date || e.created_at);
       if (km?.monthKey && byKey[km.monthKey]) {
-        byKey[km.monthKey].cashIn += Number(e.amount || 0);
+        byKey[km.monthKey].paid += Number(e.amount || 0);
       }
     });
 
@@ -1250,21 +1254,34 @@ export default function App() {
           : b.check_in;
       const km = getYearMonthKey(refDate);
       if (km?.monthKey && byKey[km.monthKey]) {
-        if (b.payment_scheme === 'airbnb_payout' || b.payment_status === 'pending_payout') {
-          byKey[km.monthKey].pendingOta += summary.remaining;
-        } else {
-          byKey[km.monthKey].upcoming += summary.remaining;
-        }
+        byKey[km.monthKey].upcoming += summary.remaining;
       }
     });
 
-    const maxTotal = Math.max(
-      1,
-      ...months.map((m) => m.cashIn + m.pendingOta + m.upcoming)
-    );
-    const hasAnyValue = months.some((m) => m.cashIn + m.pendingOta + m.upcoming > 0);
-    return { months, maxTotal, hasAnyValue };
-  }, [ledger, bookings, getBookingPaymentSummary]);
+    const totalPaid = months.reduce((s, m) => s + m.paid, 0);
+    const totalUpcoming = months.reduce((s, m) => s + m.upcoming, 0);
+    const maxTotal = Math.max(1, ...months.map((m) => m.paid + m.upcoming));
+    const hasAnyValue = months.some((m) => m.paid + m.upcoming > 0);
+    return { months, totalPaid, totalUpcoming, maxTotal, hasAnyValue };
+  }, [ledger, bookings, getBookingPaymentSummary, revenueChartOffset]);
+
+  const activeEarningSummary = useMemo(() => {
+    if (selectedRevenueMonthKey) {
+      const found = revenueChartData.months.find((m) => m.key === selectedRevenueMonthKey);
+      if (found) {
+        return {
+          paid: found.paid,
+          upcoming: found.upcoming,
+          label: `${found.label} ${found.yearShort}`,
+        };
+      }
+    }
+    return {
+      paid: revenueChartData.totalPaid,
+      upcoming: revenueChartData.totalUpcoming,
+      label: null,
+    };
+  }, [selectedRevenueMonthKey, revenueChartData]);
 
   const visibleLedger = useMemo(
     () => (isStaff ? ownStaffLedger : ledger),
@@ -2469,45 +2486,98 @@ export default function App() {
 
   const revenueChartCard = (
     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <h2 className="text-[15px] font-bold text-slate-800">Penghasilan & Upcoming Revenue</h2>
-          <p className="text-[11px] text-slate-400 mt-0.5">5 bulan (kas masuk vs estimasi reservasi)</p>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-[15px] font-bold text-slate-800">Earning</h2>
+          {activeEarningSummary.label && (
+            <button
+              type="button"
+              onClick={() => setSelectedRevenueMonthKey(null)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold"
+              title="Kembali ke total 5 bulan"
+            >
+              <span>{activeEarningSummary.label}</span>
+              <Icons.X size={11} />
+            </button>
+          )}
         </div>
-        <button
-          type="button"
-          onClick={() => handleSelectTab('schedule')}
-          className="text-[12px] font-semibold text-amber-700 hover:underline shrink-0"
-        >
-          Jadwal →
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setRevenueChartOffset((prev) => prev - 1);
+              setSelectedRevenueMonthKey(null);
+            }}
+            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+            title="Geser bulan sebelumnya"
+          >
+            <Icons.ChevronLeft size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRevenueChartOffset((prev) => prev + 1);
+              setSelectedRevenueMonthKey(null);
+            }}
+            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+            title="Geser bulan berikutnya"
+          >
+            <Icons.ChevronRight size={16} />
+          </button>
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-600">
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
-          Kas Masuk
+          <span>Paid:</span>
+          <strong className="text-slate-900 tabular-nums">
+            {displayMoney(activeEarningSummary.paid)}
+          </strong>
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-sky-400" />
-          Menunggu Cair
+          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-200" />
+          <span>Upcoming:</span>
+          <strong className="text-slate-900 tabular-nums">
+            {displayMoney(activeEarningSummary.upcoming)}
+          </strong>
         </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-amber-400" />
-          Upcoming
-        </span>
+        {revenueChartOffset !== 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setRevenueChartOffset(0);
+              setSelectedRevenueMonthKey(null);
+            }}
+            className="ml-auto text-[11px] font-semibold text-amber-700 hover:underline"
+          >
+            Bulan ini
+          </button>
+        )}
       </div>
 
-      <div className="pt-2 grid grid-cols-5 gap-2 items-end h-32 border-b border-slate-100 pb-2">
+      <div className="pt-2 grid grid-cols-5 gap-1.5 items-end h-36 border-b border-slate-100 pb-2">
         {revenueChartData.months.map((m) => {
-          const total = m.cashIn + m.pendingOta + m.upcoming;
+          const total = m.paid + m.upcoming;
           const totalPct = Math.round((total / revenueChartData.maxTotal) * 100);
-          const cashPct = total > 0 ? (m.cashIn / total) * 100 : 0;
-          const otaPct = total > 0 ? (m.pendingOta / total) * 100 : 0;
-          const upPct = total > 0 ? (m.upcoming / total) * 100 : 0;
+          const paidPct = total > 0 ? (m.paid / total) * 100 : 0;
+          const upcomingPct = total > 0 ? (m.upcoming / total) * 100 : 0;
+          const isSelected = selectedRevenueMonthKey === m.key;
 
           return (
-            <div key={m.key} className="flex flex-col items-center justify-end h-full gap-1 min-w-0">
+            <button
+              key={m.key}
+              type="button"
+              onClick={() =>
+                setSelectedRevenueMonthKey((prev) => (prev === m.key ? null : m.key))
+              }
+              className={`flex flex-col items-center justify-end h-full gap-1 min-w-0 rounded-xl px-1 py-1 transition ${
+                isSelected
+                  ? 'bg-emerald-50/80 ring-1 ring-emerald-500/40'
+                  : 'hover:bg-slate-50'
+              }`}
+              title={`Lihat earning ${m.label} ${m.yearShort}`}
+            >
               <div className="text-[10px] font-bold text-slate-500 tabular-nums truncate w-full text-center">
                 {total > 0 ? (hideAmounts ? '•••' : formatCompactRp(total)) : '-'}
               </div>
@@ -2516,34 +2586,32 @@ export default function App() {
                   style={{ height: total > 0 ? `${Math.max(8, totalPct)}%` : '3px' }}
                   className="w-7 sm:w-8 rounded-t-lg overflow-hidden flex flex-col-reverse transition-all duration-300 bg-slate-100"
                 >
-                  {m.cashIn > 0 && (
+                  {m.paid > 0 && (
                     <div
-                      style={{ height: `${cashPct}%` }}
+                      style={{ height: `${paidPct}%` }}
                       className="w-full bg-emerald-500"
-                    />
-                  )}
-                  {m.pendingOta > 0 && (
-                    <div
-                      style={{ height: `${otaPct}%` }}
-                      className="w-full bg-sky-400"
                     />
                   )}
                   {m.upcoming > 0 && (
                     <div
-                      style={{ height: `${upPct}%` }}
-                      className="w-full bg-amber-400"
+                      style={{ height: `${upcomingPct}%` }}
+                      className="w-full bg-emerald-200"
                     />
                   )}
                 </div>
               </div>
               <div
-                className={`text-[11px] font-bold ${
-                  m.isCurrent ? 'text-slate-900' : 'text-slate-400'
+                className={`text-[11px] font-bold truncate ${
+                  isSelected
+                    ? 'text-emerald-700 underline underline-offset-2'
+                    : m.isCurrent
+                      ? 'text-slate-900'
+                      : 'text-slate-400'
                 }`}
               >
-                {m.label}
+                {m.label} {m.yearShort}
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
