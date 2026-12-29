@@ -95,6 +95,7 @@ export default function App() {
   const accountMenuRef = useRef(null);
   const mainScrollRef = useRef(null);
   const touchStartYRef = useRef(null);
+  const earningTouchRef = useRef({ x: 0, y: 0, swiped: false });
 
   const calContainerRef = useRef(null);
   const calTrackRef = useRef(null);
@@ -628,6 +629,24 @@ export default function App() {
       handleManualRefresh();
     } else {
       setPullDistance(0);
+    }
+  };
+
+  const handleEarningTouchStart = (e) => {
+    const t = e.touches[0];
+    earningTouchRef.current = { x: t.clientX, y: t.clientY, swiped: false };
+    touchStartYRef.current = null;
+    setPullDistance(0);
+  };
+
+  const handleEarningTouchEnd = (e) => {
+    const t = e.changedTouches[0];
+    const dx = t.clientX - earningTouchRef.current.x;
+    const dy = t.clientY - earningTouchRef.current.y;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      earningTouchRef.current.swiped = true;
+      setRevenueChartOffset((prev) => prev + (dx < 0 ? 1 : -1));
+      setSelectedRevenueMonthKey(null);
     }
   };
 
@@ -2485,7 +2504,11 @@ export default function App() {
   };
 
   const revenueChartCard = (
-    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
+    <div
+      onTouchStart={handleEarningTouchStart}
+      onTouchEnd={handleEarningTouchEnd}
+      className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3 touch-pan-y"
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="text-[15px] font-bold text-slate-800">Earning</h2>
@@ -2568,9 +2591,13 @@ export default function App() {
             <button
               key={m.key}
               type="button"
-              onClick={() =>
-                setSelectedRevenueMonthKey((prev) => (prev === m.key ? null : m.key))
-              }
+              onClick={() => {
+                if (earningTouchRef.current.swiped) {
+                  earningTouchRef.current.swiped = false;
+                  return;
+                }
+                setSelectedRevenueMonthKey((prev) => (prev === m.key ? null : m.key));
+              }}
               className={`flex flex-col items-center justify-end h-full gap-1 min-w-0 rounded-xl px-1 py-1 transition ${
                 isSelected
                   ? 'bg-emerald-50/80 ring-1 ring-emerald-500/40'
