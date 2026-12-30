@@ -10,6 +10,11 @@ import {
   getYearMonthKey,
   isOlderThanOneMonth,
 } from './lib/formatters';
+import {
+  formatThousandsId,
+  LEDGER_CATEGORY_VALUES,
+  parseDigitsToNumber,
+} from './lib/moneyInput';
 import MonthGridPanel from './components/schedule/MonthGridPanel';
 import AirbnbDateRangePicker from './components/schedule/AirbnbDateRangePicker';
 import QuickActionModal from './components/modals/QuickActionModal';
@@ -25,6 +30,7 @@ const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'S
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
 const DEFAULT_CHECK_IN_HOUR = 14;
 const DEFAULT_CHECK_OUT_HOUR = 12;
+const LOCKED_EDIT_CATEGORIES = new Set(['sewa', 'gaji']);
 
 function getLocalTodayIso() {
   const now = new Date();
@@ -56,6 +62,65 @@ function getCategoryBadgeStyle(category, isIncome) {
   return 'bg-rose-50 text-rose-700 border-rose-200/70';
 }
 
+function getRoleBadgeStyle(role) {
+  const r = String(role || '').toLowerCase();
+  if (r === 'owner') return 'bg-slate-900 text-white border-slate-900';
+  if (r === 'manager') return 'bg-amber-100 text-amber-800 border-amber-200';
+  return 'bg-sky-50 text-sky-700 border-sky-200';
+}
+
+function getCategoryCardTheme(category, isIncome) {
+  const key = String(category || '').toLowerCase();
+  if (isIncome || key === 'sewa') {
+    return {
+      cardBg: 'bg-emerald-50/45 border-emerald-200/70',
+      badge: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+      dot: 'bg-emerald-500',
+      bar: 'bg-emerald-500',
+      amount: 'text-emerald-700',
+      label: key === 'sewa' ? 'Sewa' : 'Pemasukan',
+    };
+  }
+  if (key === 'gaji') {
+    return {
+      cardBg: 'bg-amber-50/55 border-amber-200/70',
+      badge: 'bg-amber-100 text-amber-800 border-amber-200',
+      dot: 'bg-amber-500',
+      bar: 'bg-amber-500',
+      amount: 'text-amber-700',
+      label: 'Gaji',
+    };
+  }
+  if (key === 'listrik' || key === 'air' || key === 'internet') {
+    return {
+      cardBg: 'bg-sky-50/55 border-sky-200/70',
+      badge: 'bg-sky-100 text-sky-800 border-sky-200',
+      dot: 'bg-sky-500',
+      bar: 'bg-sky-500',
+      amount: 'text-sky-700',
+      label: key.charAt(0).toUpperCase() + key.slice(1),
+    };
+  }
+  if (key === 'laundry' || key === 'cleaning' || key === 'maintenance' || key === 'snack') {
+    return {
+      cardBg: 'bg-violet-50/55 border-violet-200/70',
+      badge: 'bg-violet-100 text-violet-800 border-violet-200',
+      dot: 'bg-violet-500',
+      bar: 'bg-violet-500',
+      amount: 'text-violet-700',
+      label: key.charAt(0).toUpperCase() + key.slice(1),
+    };
+  }
+  return {
+    cardBg: 'bg-rose-50/45 border-rose-200/70',
+    badge: 'bg-rose-100 text-rose-800 border-rose-200',
+    dot: 'bg-rose-500',
+    bar: 'bg-rose-500',
+    amount: 'text-rose-700',
+    label: key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Lainnya',
+  };
+}
+
 function addDaysIso(dateStr, days) {
   if (!dateStr) return null;
   const d = new Date(`${dateStr}T00:00:00`);
@@ -72,10 +137,12 @@ function hasRecoveryUrlHint() {
 
 function formatCompactRp(n) {
   const num = Number(n || 0);
-  if (num >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}jt`;
-  if (num >= 1_000) return `${Math.round(num / 1_000)}rb`;
-  return String(num);
+  const abs = Math.abs(num);
+  const sign = num < 0 ? '-' : '';
+  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1).replace(/\.0$/, '')}jt`;
+  if (abs >= 1_000) return `${sign}${Math.round(abs / 1_000)}rb`;
+  return `${sign}${abs}`;
 }
 
 export default function App() {
@@ -119,7 +186,12 @@ export default function App() {
   const calFallbackTimerRef = useRef(null);
 
   const [activeTab, setActiveTab] = useState('overview');
+  const [cashCardPeriod, setCashCardPeriod] = useState('month');
   const [historyFilter, setHistoryFilter] = useState('all');
+  const [historyPeriod, setHistoryPeriod] = useState('month');
+  const [historyMemberFilter, setHistoryMemberFilter] = useState('all');
+  const [historyCategoryFilter, setHistoryCategoryFilter] = useState(null);
+  const [showAllHistoryCategories, setShowAllHistoryCategories] = useState(false);
   const [historyVisibleCount, setHistoryVisibleCount] = useState(20);
   const [guestModalType, setGuestModalType] = useState(null);
   const [showQuickModal, setShowQuickModal] = useState(false);
@@ -273,6 +345,11 @@ export default function App() {
 
   const displayMoney = useCallback(
     (n) => (hideAmounts ? 'Rp •••••••' : formatRupiah(n)),
+    [hideAmounts]
+  );
+
+  const displayCompactMoney = useCallback(
+    (n) => (hideAmounts ? 'Rp •••' : `Rp ${formatCompactRp(n)}`),
     [hideAmounts]
   );
 
@@ -567,7 +644,7 @@ export default function App() {
     setPayingBooking(b);
     setPaymentForm({
       kind: isAirbnb ? 'payout' : 'rent',
-      amount: summary.remaining > 0 ? String(summary.remaining) : '',
+      amount: summary.remaining > 0 ? formatThousandsId(summary.remaining) : '',
       paidAt: getLocalTodayIso(),
       label: isAirbnb ? 'Payout Airbnb H+1' : summary.paidRent > 0 ? 'Pelunasan' : 'DP / Termin 1',
     });
@@ -576,7 +653,7 @@ export default function App() {
   const handleSaveBookingPayment = async (e) => {
     e.preventDefault();
     if (!payingBooking || !currentProperty || !session?.user?.id) return;
-    const amt = Number(paymentForm.amount);
+    const amt = parseDigitsToNumber(paymentForm.amount);
     if (!(amt > 0)) return showToast('Nominal harus lebih dari 0.', 'error');
 
     const paidAtIso = String(paymentForm.paidAt || '').trim() || getLocalTodayIso();
@@ -609,7 +686,7 @@ export default function App() {
           unit_id: payingBooking.unit_id || null,
           booking_id: payingBooking.id,
           entry_type: isDeposit ? 'deposit_in' : 'rent_in',
-          category: isDeposit ? 'deposit' : 'sewa',
+          category: 'sewa',
           amount: amt,
           entry_date: paidAtIso,
           period_month: periodMonthIso,
@@ -857,6 +934,9 @@ export default function App() {
       setSelectedCalendarDate('');
       setShowTopUpForm(false);
       setTopUpHistoryFilter('all');
+      setHistoryMemberFilter('all');
+      setHistoryCategoryFilter(null);
+      setShowAllHistoryCategories(false);
       setRevenueChartOffset(0);
       setSelectedRevenueMonthKey(null);
       setHistoryVisibleCount(20);
@@ -866,7 +946,7 @@ export default function App() {
 
   useEffect(() => {
     setHistoryVisibleCount(20);
-  }, [historyFilter, activeTab]);
+  }, [historyFilter, historyPeriod, historyMemberFilter, historyCategoryFilter, activeTab]);
 
   useEffect(() => {
     setBookingForm((prev) => {
@@ -902,6 +982,8 @@ export default function App() {
   const canEditBookings = isOwner || isManager;
 
   const todayIso = getLocalTodayIso();
+  const currentYear = todayIso.slice(0, 4);
+  const currentMonthKey = todayIso.slice(0, 7);
   const now = new Date();
 
   const checkedInBookings = useMemo(
@@ -1014,6 +1096,16 @@ export default function App() {
       return userId.slice(0, 8);
     },
     [profilesMap]
+  );
+
+  const getMemberRole = useCallback(
+    (userId) => {
+      if (!userId) return 'staff';
+      if (currentProperty?.owner_user_id === userId) return 'owner';
+      const found = propertyMembers.find((m) => m.user_id === userId);
+      return found?.role || 'staff';
+    },
+    [propertyMembers, currentProperty?.owner_user_id]
   );
 
   const openTopUpForMember = (userId = '') => {
@@ -1185,7 +1277,7 @@ export default function App() {
           `Nominal refund (maks. ${formatRupiah(summary.paidRent)}):`,
           String(summary.paidRent)
         );
-        const parsed = Number(raw);
+        const parsed = parseDigitsToNumber(raw);
         if (!Number.isFinite(parsed) || parsed <= 0 || parsed > summary.paidRent) {
           return showToast('Nominal refund tidak valid. Pembatalan dibatalkan.', 'error');
         }
@@ -1235,7 +1327,7 @@ export default function App() {
             property_id: currentProperty.id,
             unit_id: editingBooking.unit_id || null,
             booking_id: editingBooking.id,
-            entry_type: 'expense',
+            entry_type: 'deposit_refund',
             category: 'lainnya',
             amount: refundAmount,
             entry_date: currentTodayIso,
@@ -1292,8 +1384,8 @@ export default function App() {
 
   const staffBudgetSummary = useMemo(() => {
     const nowLocal = new Date();
-    const currentYear = String(nowLocal.getFullYear());
-    const currentMonthKey = `${currentYear}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}`;
+    const currentYearLocal = String(nowLocal.getFullYear());
+    const currentMonth = `${currentYearLocal}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}`;
 
     const totalAllocated = ownStaffBudgets.reduce((s, b) => s + Number(b.allocated_amount || 0), 0);
     let totalSpent = 0;
@@ -1304,8 +1396,8 @@ export default function App() {
       const amt = Number(e.amount || 0);
       totalSpent += amt;
       const key = getYearMonthKey(e.entry_date || e.created_at);
-      if (key?.year === currentYear) yearlySpent += amt;
-      if (key?.monthKey === currentMonthKey) monthlySpent += amt;
+      if (key?.year === currentYearLocal) yearlySpent += amt;
+      if (key?.monthKey === currentMonth) monthlySpent += amt;
     });
 
     const cumulativeCash = totalAllocated - totalSpent;
@@ -1316,7 +1408,7 @@ export default function App() {
       yearlySpent,
       expenseCount: ownStaffLedger.length,
       cumulativeCash,
-      currentYear,
+      currentYear: currentYearLocal,
       level: cumulativeCash < 0 ? 'over' : 'ok',
     };
   }, [ownStaffBudgets, ownStaffLedger]);
@@ -1383,6 +1475,34 @@ export default function App() {
     return { income, expense, net: income - expense };
   }, [ledger]);
 
+  const cashPeriodSummary = useMemo(() => {
+    const monthly = { income: 0, expense: 0, net: 0 };
+    const ytd = { income: 0, expense: 0, net: 0 };
+
+    ledger.forEach((e) => {
+      const amt = Number(e.amount || 0);
+      const isIncome = e.entry_type === 'rent_in' || e.entry_type === 'deposit_in';
+      const periodYm = getYearMonthKey(e.period_month);
+      const dateYm = getYearMonthKey(e.entry_date || e.created_at);
+      const effectiveMonthKey = periodYm?.monthKey || dateYm?.monthKey;
+      const effectiveYear = periodYm?.year || dateYm?.year;
+
+      if (effectiveMonthKey === currentMonthKey) {
+        if (isIncome) monthly.income += amt;
+        else monthly.expense += amt;
+      }
+
+      if (effectiveYear === currentYear) {
+        if (isIncome) ytd.income += amt;
+        else ytd.expense += amt;
+      }
+    });
+
+    monthly.net = monthly.income - monthly.expense;
+    ytd.net = ytd.income - ytd.expense;
+    return { monthly, ytd };
+  }, [ledger, currentMonthKey, currentYear]);
+
   const receivablesSummary = useMemo(() => {
     let unpaidAmount = 0;
     let unpaidCount = 0;
@@ -1431,16 +1551,20 @@ export default function App() {
         isCurrent: d.getFullYear() === nowLocal.getFullYear() && d.getMonth() === nowLocal.getMonth(),
         paid: 0,
         upcoming: 0,
+        expense: 0,
       };
       months.push(row);
       byKey[key] = row;
     }
 
     ledger.forEach((e) => {
-      if (e.entry_type !== 'rent_in' && e.entry_type !== 'deposit_in') return;
       const km = getYearMonthKey(e.entry_date || e.created_at);
-      if (km?.monthKey && byKey[km.monthKey]) {
-        byKey[km.monthKey].paid += Number(e.amount || 0);
+      if (!km?.monthKey || !byKey[km.monthKey]) return;
+      const amt = Number(e.amount || 0);
+      if (e.entry_type === 'rent_in' || e.entry_type === 'deposit_in') {
+        byKey[km.monthKey].paid += amt;
+      } else {
+        byKey[km.monthKey].expense += amt;
       }
     });
 
@@ -1461,46 +1585,235 @@ export default function App() {
     const visibleMonths = months.slice(1, 6);
     const totalPaid = visibleMonths.reduce((s, m) => s + m.paid, 0);
     const totalUpcoming = visibleMonths.reduce((s, m) => s + m.upcoming, 0);
-    const maxTotal = Math.max(1, ...months.map((m) => m.paid + m.upcoming));
-    return { months, visibleMonths, totalPaid, totalUpcoming, maxTotal };
+    const totalExpense = visibleMonths.reduce((s, m) => s + m.expense, 0);
+    const maxTotal = Math.max(
+      1,
+      ...months.map((m) => Math.max(m.paid + m.upcoming, m.expense))
+    );
+    return { months, visibleMonths, totalPaid, totalUpcoming, totalExpense, maxTotal };
   }, [ledger, bookings, revenueChartOffset, getBookingPaymentSummary]);
 
+  const activeChartMonthKey = selectedRevenueMonthKey || currentMonthKey;
+
+  const activeChartMonthLabel = useMemo(() => {
+    const [y, m] = activeChartMonthKey.split('-');
+    const monthIdx = Math.max(0, Math.min(11, Number(m || 1) - 1));
+    return `${SHORT_MONTHS[monthIdx]} ${y}`;
+  }, [activeChartMonthKey]);
+
   const activeEarningSummary = useMemo(() => {
-    if (selectedRevenueMonthKey) {
-      const found = revenueChartData.months.find((m) => m.key === selectedRevenueMonthKey);
-      if (found) {
-        return {
-          paid: found.paid,
-          upcoming: found.upcoming,
-          label: `${found.label} ${found.yearShort}`,
-        };
-      }
+    const found = revenueChartData.months.find((m) => m.key === activeChartMonthKey);
+    if (found) {
+      return {
+        paid: found.paid,
+        upcoming: found.upcoming,
+        expense: found.expense,
+        balance: found.paid + found.upcoming - found.expense,
+        label: selectedRevenueMonthKey ? `${found.label} ${found.yearShort}` : null,
+      };
     }
     return {
-      paid: revenueChartData.totalPaid,
-      upcoming: revenueChartData.totalUpcoming,
-      label: null,
+      paid: cashPeriodSummary.monthly.income,
+      upcoming: 0,
+      expense: cashPeriodSummary.monthly.expense,
+      balance: cashPeriodSummary.monthly.net,
+      label: selectedRevenueMonthKey ? activeChartMonthLabel : null,
     };
-  }, [selectedRevenueMonthKey, revenueChartData]);
+  }, [activeChartMonthKey, activeChartMonthLabel, revenueChartData.months, selectedRevenueMonthKey, cashPeriodSummary.monthly]);
 
   const visibleLedger = useMemo(
     () => (isStaff ? ownStaffLedger : ledger),
     [isStaff, ownStaffLedger, ledger]
   );
 
-  const filteredLedger = useMemo(() => {
+  const currentMonthLabel = useMemo(() => {
+    const [y, m] = currentMonthKey.split('-');
+    const monthIdx = Math.max(0, Math.min(11, Number(m || 1) - 1));
+    return `${SHORT_MONTHS[monthIdx]} ${y}`;
+  }, [currentMonthKey]);
+
+  const activeCashCardData = useMemo(() => {
+    if (cashCardPeriod === 'month') {
+      return {
+        label: `Arus Kas Bulan Ini (${currentMonthLabel})`,
+        net: cashPeriodSummary.monthly.net,
+        income: cashPeriodSummary.monthly.income,
+        expense: cashPeriodSummary.monthly.expense,
+        compareText: `YTD ${currentYear}: ${cashPeriodSummary.ytd.net >= 0 ? '+' : ''}${displayCompactMoney(cashPeriodSummary.ytd.net)} · Total: ${displayCompactMoney(ledgerSummary.net)}`,
+      };
+    }
+    if (cashCardPeriod === 'ytd') {
+      return {
+        label: `Arus Kas YTD (${currentYear})`,
+        net: cashPeriodSummary.ytd.net,
+        income: cashPeriodSummary.ytd.income,
+        expense: cashPeriodSummary.ytd.expense,
+        compareText: `Bulan ini: ${cashPeriodSummary.monthly.net >= 0 ? '+' : ''}${displayCompactMoney(cashPeriodSummary.monthly.net)} · Total: ${displayCompactMoney(ledgerSummary.net)}`,
+      };
+    }
+    return {
+      label: `Saldo Bersih Kas (${currentProperty?.name || ''})`,
+      net: ledgerSummary.net,
+      income: ledgerSummary.income,
+      expense: ledgerSummary.expense,
+      compareText: `Bulan ini: ${cashPeriodSummary.monthly.net >= 0 ? '+' : ''}${displayCompactMoney(cashPeriodSummary.monthly.net)} · YTD ${currentYear}: ${cashPeriodSummary.ytd.net >= 0 ? '+' : ''}${displayCompactMoney(cashPeriodSummary.ytd.net)}`,
+    };
+  }, [
+    cashCardPeriod,
+    currentMonthLabel,
+    currentYear,
+    currentProperty?.name,
+    cashPeriodSummary,
+    ledgerSummary,
+    displayCompactMoney,
+  ]);
+
+  const periodScopedLedger = useMemo(() => {
+    if (historyPeriod === 'all') return visibleLedger;
+    return visibleLedger.filter((e) => {
+      const periodYm = getYearMonthKey(e.period_month);
+      const dateYm = getYearMonthKey(e.entry_date || e.created_at);
+      const effMonthKey = periodYm?.monthKey || dateYm?.monthKey;
+      const effYear = periodYm?.year || dateYm?.year;
+      if (historyPeriod === 'month') return effMonthKey === currentMonthKey;
+      if (historyPeriod === 'ytd') return effYear === currentYear;
+      return true;
+    });
+  }, [visibleLedger, historyPeriod, currentMonthKey, currentYear]);
+
+  const memberHistorySummary = useMemo(() => {
+    const map = new Map();
+    periodScopedLedger.forEach((e) => {
+      const uid = e.created_by || 'unknown';
+      const isIncome = e.entry_type === 'rent_in' || e.entry_type === 'deposit_in';
+      const amt = Number(e.amount || 0);
+      const cat = String(e.category || e.entry_type || 'lainnya').toLowerCase();
+
+      if (!map.has(uid)) {
+        map.set(uid, {
+          userId: uid,
+          label: getMemberLabel(uid),
+          role: getMemberRole(uid),
+          count: 0,
+          income: 0,
+          expense: 0,
+          net: 0,
+          cats: {},
+        });
+      }
+      const row = map.get(uid);
+      row.count += 1;
+      if (isIncome) row.income += amt;
+      else row.expense += amt;
+      row.net = row.income - row.expense;
+      row.cats[cat] = (row.cats[cat] || 0) + 1;
+    });
+
+    return Array.from(map.values())
+      .map((row) => ({
+        ...row,
+        topCategories: Object.entries(row.cats)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 3)
+          .map(([k]) => k),
+      }))
+      .sort((a, b) => b.income + b.expense - (a.income + a.expense));
+  }, [periodScopedLedger, getMemberLabel, getMemberRole]);
+
+  const baseHistoryLedger = useMemo(() => {
+    let list = periodScopedLedger;
+    if (historyMemberFilter !== 'all') {
+      list = list.filter((e) => (e.created_by || 'unknown') === historyMemberFilter);
+    }
     if (historyFilter === 'income') {
-      return visibleLedger.filter(
-        (e) => e.entry_type === 'rent_in' || e.entry_type === 'deposit_in'
-      );
+      return list.filter((e) => e.entry_type === 'rent_in' || e.entry_type === 'deposit_in');
     }
     if (historyFilter === 'expense') {
-      return visibleLedger.filter(
-        (e) => e.entry_type !== 'rent_in' && e.entry_type !== 'deposit_in'
-      );
+      return list.filter((e) => e.entry_type !== 'rent_in' && e.entry_type !== 'deposit_in');
     }
-    return visibleLedger;
-  }, [visibleLedger, historyFilter]);
+    return list;
+  }, [periodScopedLedger, historyMemberFilter, historyFilter]);
+
+  const historyCategoryChartData = useMemo(() => {
+    const map = new Map();
+    let maxTotal = 1;
+    let grandTotal = 0;
+
+    baseHistoryLedger.forEach((e) => {
+      const isIncome = e.entry_type === 'rent_in' || e.entry_type === 'deposit_in';
+      const rawCat = String(e.category || e.entry_type || 'lainnya').toLowerCase();
+      const key = `${isIncome ? 'in' : 'out'}:${rawCat}`;
+      const amt = Number(e.amount || 0);
+      grandTotal += amt;
+
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          category: rawCat,
+          isIncome,
+          total: 0,
+          count: 0,
+          theme: getCategoryCardTheme(rawCat, isIncome),
+        });
+      }
+      const row = map.get(key);
+      row.total += amt;
+      row.count += 1;
+      if (row.total > maxTotal) maxTotal = row.total;
+    });
+
+    const items = Array.from(map.values()).sort((a, b) => b.total - a.total);
+    return { items, maxTotal, grandTotal };
+  }, [baseHistoryLedger]);
+
+  const activeCategoryMeta = useMemo(() => {
+    if (!historyCategoryFilter) return null;
+    return historyCategoryChartData.items.find((i) => i.key === historyCategoryFilter) || null;
+  }, [historyCategoryFilter, historyCategoryChartData.items]);
+
+  const groupedRecentByCategory = useMemo(() => {
+    const targetEntries = visibleLedger.filter((entry) => {
+      const ym =
+        getYearMonthKey(entry.period_month)?.monthKey ||
+        getYearMonthKey(entry.entry_date || entry.created_at)?.monthKey;
+      return ym === activeChartMonthKey;
+    });
+
+    const map = new Map();
+    let maxTotal = 1;
+
+    targetEntries.forEach((entry) => {
+      const isIncome = entry.entry_type === 'rent_in' || entry.entry_type === 'deposit_in';
+      const rawCat = String(entry.category || entry.entry_type || 'lainnya').toLowerCase();
+      const key = `${isIncome ? 'in' : 'out'}:${rawCat}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          category: rawCat,
+          isIncome,
+          total: 0,
+          items: [],
+          theme: getCategoryCardTheme(rawCat, isIncome),
+        });
+      }
+      const g = map.get(key);
+      g.total += Number(entry.amount || 0);
+      g.items.push(entry);
+      if (g.total > maxTotal) maxTotal = g.total;
+    });
+
+    const groups = Array.from(map.values()).sort((a, b) => b.total - a.total);
+    return { groups, maxTotal, totalCount: targetEntries.length };
+  }, [visibleLedger, activeChartMonthKey]);
+
+  const filteredLedger = useMemo(() => {
+    if (!historyCategoryFilter) return baseHistoryLedger;
+    return baseHistoryLedger.filter((e) => {
+      const isIncome = e.entry_type === 'rent_in' || e.entry_type === 'deposit_in';
+      const rawCat = String(e.category || e.entry_type || 'lainnya').toLowerCase();
+      return `${isIncome ? 'in' : 'out'}:${rawCat}` === historyCategoryFilter;
+    });
+  }, [baseHistoryLedger, historyCategoryFilter]);
 
   const groupedHistory = useMemo(() => {
     const currentTodayIso = getLocalTodayIso();
@@ -1529,7 +1842,7 @@ export default function App() {
     }
     setEditingEntry(entry);
     setEditEntryForm({
-      amount: String(entry.amount ?? ''),
+      amount: entry.amount != null ? formatThousandsId(entry.amount) : '',
       category: entry.category || 'lainnya',
       date: entry.entry_date || getLocalTodayIso(),
       notes: entry.notes || '',
@@ -1542,8 +1855,17 @@ export default function App() {
     if (editingEntry.created_by !== session.user.id) {
       return showToast('Hanya pembuat transaksi yang bisa mengedit.', 'error');
     }
-    const amt = Number(editEntryForm.amount);
+    const amt = parseDigitsToNumber(editEntryForm.amount);
     if (!(amt > 0)) return showToast('Nominal harus lebih dari 0.', 'error');
+
+    const originalCategory = String(editingEntry.category || '').toLowerCase();
+    const requestedCategory = String(editEntryForm.category || 'lainnya').toLowerCase();
+    const validCategory = LEDGER_CATEGORY_VALUES.has(requestedCategory)
+      ? requestedCategory
+      : 'lainnya';
+    const nextCategory = LOCKED_EDIT_CATEGORIES.has(originalCategory)
+      ? editingEntry.category
+      : validCategory;
 
     setSavingEntry(true);
     try {
@@ -1551,7 +1873,7 @@ export default function App() {
         .from('ledger_entries')
         .update({
           amount: amt,
-          category: editEntryForm.category,
+          category: nextCategory,
           entry_date: editEntryForm.date,
           notes: editEntryForm.notes.trim(),
           updated_by: session.user.id,
@@ -1648,7 +1970,7 @@ export default function App() {
     if (!currentProperty || !canManageBudget || !budgetRow?.id) {
       return showToast('Tidak ada izin mengubah top-up.', 'error');
     }
-    const nextAmount = Number(patch.allocated_amount);
+    const nextAmount = parseDigitsToNumber(patch.allocated_amount);
     if (!(nextAmount > 0)) {
       return showToast('Nominal top-up harus lebih dari 0.', 'error');
     }
@@ -1951,7 +2273,7 @@ export default function App() {
         unit_kind: 'room',
         billing_cycle: 'monthly',
         billing_day: Math.min(28, Math.max(1, Number(newUnitBillingDay) || 1)),
-        base_rate: Number(newUnitRate) || 0,
+        base_rate: parseDigitsToNumber(newUnitRate),
       });
       if (error) throw error;
       setNewUnitName('');
@@ -1966,7 +2288,7 @@ export default function App() {
   const startEditRoom = (unit) => {
     setEditingUnitId(unit.id);
     setEditUnitName(unit.name);
-    setEditUnitRate(String(unit.base_rate ?? 0));
+    setEditUnitRate(unit.base_rate != null ? formatThousandsId(unit.base_rate) : '0');
     setEditUnitBillingDay(String(unit.billing_day ?? 1));
   };
 
@@ -1979,7 +2301,7 @@ export default function App() {
         .from('units')
         .update({
           name: trimmed,
-          base_rate: Number(editUnitRate) || 0,
+          base_rate: parseDigitsToNumber(editUnitRate),
           billing_day: Math.min(28, Math.max(1, Number(editUnitBillingDay) || 1)),
         })
         .eq('id', unitId);
@@ -2025,11 +2347,12 @@ export default function App() {
     try {
       const unit = units.find((u) => u.id === targetUnitId);
       const months = isKostProperty ? Math.max(1, Number(bookingForm.billingMonths) || 1) : 1;
-      const total = Number(bookingForm.totalAmount) || Number(unit?.base_rate || 0) * months;
+      const parsedTotal = parseDigitsToNumber(bookingForm.totalAmount);
+      const total = parsedTotal > 0 ? parsedTotal : Number(unit?.base_rate || 0) * months;
       const channel = bookingForm.channel || 'direct';
       const isOtaChannel = !isKostProperty && (channel === 'airbnb' || channel === 'ota');
       const scheme = isOtaChannel ? 'airbnb_payout' : bookingForm.paymentScheme || 'cash_full';
-      const deposit = isOtaChannel ? 0 : Number(bookingForm.depositAmount) || 0;
+      const deposit = isOtaChannel ? 0 : parseDigitsToNumber(bookingForm.depositAmount);
 
       const overlap =
         targetUnitId &&
@@ -2049,7 +2372,10 @@ export default function App() {
         : scheme === 'cash_full'
           ? total
           : scheme === 'installment'
-            ? Math.min(total || Infinity, Math.max(0, Number(bookingForm.initialPaidAmount || 0)))
+            ? Math.min(
+                total || Infinity,
+                Math.max(0, parseDigitsToNumber(bookingForm.initialPaidAmount))
+              )
             : 0;
 
       const paymentStatus =
@@ -2145,7 +2471,7 @@ export default function App() {
             unit_id: targetUnitId || null,
             booking_id: created.id,
             entry_type: 'deposit_in',
-            category: 'deposit',
+            category: 'sewa',
             amount: deposit,
             entry_date: bookingForm.checkIn,
             notes: `Deposit ${bookingForm.guestName.trim()}`,
@@ -2207,7 +2533,7 @@ export default function App() {
 
   const handleStaffExpense = async (e) => {
     e.preventDefault();
-    const amount = Number(staffExpForm.amount);
+    const amount = parseDigitsToNumber(staffExpForm.amount);
     if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
     const currentTodayIso = getLocalTodayIso();
     try {
@@ -2233,7 +2559,7 @@ export default function App() {
 
   const handleOperationalExpense = async (e) => {
     e.preventDefault();
-    const amount = Number(opExpForm.amount);
+    const amount = parseDigitsToNumber(opExpForm.amount);
     if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
     try {
       const { error } = await supabase.from('ledger_entries').insert({
@@ -2259,7 +2585,7 @@ export default function App() {
   const handleRecordSalary = async (e) => {
     e.preventDefault();
     if (!isOwner) return showToast('Hanya owner yang bisa mencatat gaji staff.', 'error');
-    const amount = Number(salaryForm.amount);
+    const amount = parseDigitsToNumber(salaryForm.amount);
     if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
     try {
       const staffLabel = salaryForm.staffId ? getMemberLabel(salaryForm.staffId) : '';
@@ -2290,12 +2616,13 @@ export default function App() {
 
   const handleTopUp = async (e) => {
     e.preventDefault();
-    if (!currentProperty || !topUpForm.staffId || !(Number(topUpForm.amount) > 0)) return;
+    const amount = parseDigitsToNumber(topUpForm.amount);
+    if (!currentProperty || !topUpForm.staffId || !(amount > 0)) return;
     try {
       const { error } = await supabase.rpc('top_up_staff_budget', {
         p_property_id: currentProperty.id,
         p_staff_user_id: topUpForm.staffId.trim(),
-        p_allocated_amount: Number(topUpForm.amount),
+        p_allocated_amount: amount,
         p_notes: topUpForm.notes.trim(),
         p_ignore_carryover: topUpForm.ignoreCarryover,
       });
@@ -2693,13 +3020,13 @@ export default function App() {
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-[15px] font-bold text-slate-800">Earning</h2>
+          <h2 className="text-[15px] font-bold text-slate-800">Earning vs Expense</h2>
           {activeEarningSummary.label && (
             <button
               type="button"
               onClick={() => setSelectedRevenueMonthKey(null)}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold"
-              title="Kembali ke total 5 bulan"
+              title="Kembali ke bulan ini"
             >
               <span>{activeEarningSummary.label}</span>
               <Icons.X size={11} />
@@ -2726,7 +3053,7 @@ export default function App() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-600">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px] text-slate-600">
         <span className="inline-flex items-center gap-1.5">
           <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
           <span>Paid:</span>
@@ -2741,7 +3068,25 @@ export default function App() {
             {displayMoney(activeEarningSummary.upcoming)}
           </strong>
         </span>
-        {revenueChartOffset !== 0 && (
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" />
+          <span>Expense:</span>
+          <strong className="text-rose-700 tabular-nums">
+            {displayMoney(activeEarningSummary.expense)}
+          </strong>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span>Balance:</span>
+          <strong
+            className={`tabular-nums ${
+              activeEarningSummary.balance >= 0 ? 'text-emerald-700' : 'text-rose-700'
+            }`}
+          >
+            {activeEarningSummary.balance > 0 ? '+' : ''}
+            {displayMoney(activeEarningSummary.balance)}
+          </strong>
+        </span>
+        {(revenueChartOffset !== 0 || selectedRevenueMonthKey) && (
           <button
             type="button"
             onClick={() => {
@@ -2755,21 +3100,22 @@ export default function App() {
         )}
       </div>
 
-      <div ref={earningContainerRef} className="pt-2 overflow-hidden border-b border-slate-100">
+      <div ref={earningContainerRef} className="pt-3 overflow-hidden border-b border-slate-100">
         <div
           ref={earningTrackRef}
           style={{
             width: '140%',
             willChange: 'transform',
           }}
-          className="flex items-end h-36 pb-2"
+          className="flex items-end h-48 pb-2"
         >
           {revenueChartData.months.map((m) => {
-            const total = m.paid + m.upcoming;
-            const totalPct = Math.round((total / revenueChartData.maxTotal) * 100);
-            const paidPct = total > 0 ? (m.paid / total) * 100 : 0;
-            const upcomingPct = total > 0 ? (m.upcoming / total) * 100 : 0;
-            const isSelected = selectedRevenueMonthKey === m.key;
+            const earningTotal = m.paid + m.upcoming;
+            const earningPct = Math.round((earningTotal / revenueChartData.maxTotal) * 100);
+            const expensePct = Math.round((m.expense / revenueChartData.maxTotal) * 100);
+            const paidPct = earningTotal > 0 ? (m.paid / earningTotal) * 100 : 0;
+            const upcomingPct = earningTotal > 0 ? (m.upcoming / earningTotal) * 100 : 0;
+            const isSelected = activeChartMonthKey === m.key;
 
             return (
               <button
@@ -2783,20 +3129,26 @@ export default function App() {
                   setSelectedRevenueMonthKey((prev) => (prev === m.key ? null : m.key));
                 }}
                 style={{ width: '14.285714%' }}
-                className={`shrink-0 flex flex-col items-center justify-end h-full gap-1 min-w-0 rounded-xl px-1 py-1 transition ${
+                className={`shrink-0 flex flex-col items-center justify-end h-full gap-1 min-w-0 rounded-xl px-0.5 py-1.5 transition ${
                   isSelected
-                    ? 'bg-emerald-50/80 ring-1 ring-emerald-500/40'
+                    ? 'bg-emerald-50/70 ring-1 ring-inset ring-emerald-400/50'
                     : 'hover:bg-slate-50'
                 }`}
-                title={`Lihat earning ${m.label} ${m.yearShort}`}
+                title={`Lihat balance ${m.label} ${m.yearShort}`}
               >
-                <div className="text-[10px] font-bold text-slate-500 tabular-nums truncate w-full text-center">
-                  {total > 0 ? (hideAmounts ? '•••' : formatCompactRp(total)) : '-'}
+                <div className="flex flex-col items-center leading-tight w-full">
+                  <span className="text-[9px] font-bold text-emerald-700 tabular-nums truncate w-full text-center">
+                    {earningTotal > 0 ? (hideAmounts ? '•••' : formatCompactRp(earningTotal)) : '-'}
+                  </span>
+                  <span className="text-[9px] font-bold text-rose-600 tabular-nums truncate w-full text-center">
+                    {m.expense > 0 ? (hideAmounts ? '-•••' : `-${formatCompactRp(m.expense)}`) : '-'}
+                  </span>
                 </div>
-                <div className="w-full flex-1 flex items-end justify-center">
+
+                <div className="w-full flex-1 flex items-end justify-center gap-1 min-h-[76px] px-0.5">
                   <div
-                    style={{ height: total > 0 ? `${Math.max(8, totalPct)}%` : '3px' }}
-                    className="w-7 sm:w-8 rounded-t-lg overflow-hidden flex flex-col-reverse bg-slate-100"
+                    style={{ height: earningTotal > 0 ? `${Math.max(8, earningPct)}%` : '3px' }}
+                    className="w-3 sm:w-3.5 rounded-t-md overflow-hidden flex flex-col-reverse bg-slate-100"
                   >
                     {m.paid > 0 && (
                       <div style={{ height: `${paidPct}%` }} className="w-full bg-emerald-500" />
@@ -2805,9 +3157,16 @@ export default function App() {
                       <div style={{ height: `${upcomingPct}%` }} className="w-full bg-emerald-200" />
                     )}
                   </div>
+                  <div
+                    style={{ height: m.expense > 0 ? `${Math.max(8, expensePct)}%` : '3px' }}
+                    className="w-3 sm:w-3.5 rounded-t-md overflow-hidden flex flex-col-reverse bg-slate-100"
+                  >
+                    {m.expense > 0 && <div className="w-full h-full bg-rose-500" />}
+                  </div>
                 </div>
+
                 <div
-                  className={`text-[11px] font-bold truncate ${
+                  className={`text-[11px] leading-none font-bold truncate ${
                     isSelected
                       ? 'text-emerald-700 underline underline-offset-2'
                       : m.isCurrent
@@ -2922,60 +3281,229 @@ export default function App() {
   );
 
   const recentLedgerCard = (
-    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-2.5">
-      <div className="flex items-center justify-between">
-        <h2 className="text-[15px] font-bold text-slate-800">Transaksi Terakhir</h2>
+    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h2 className="text-[15px] font-bold text-slate-800">Transaksi Terakhir</h2>
+          <p className="text-[11px] text-slate-400">
+            Bulan {activeChartMonthLabel} • {groupedRecentByCategory.totalCount} transaksi
+          </p>
+        </div>
         <button
           type="button"
           onClick={() => handleSelectTab('history')}
-          className="text-[13px] font-semibold text-amber-700 hover:underline"
+          className="text-[13px] font-semibold text-amber-700 hover:underline shrink-0"
         >
           Lihat semua →
         </button>
       </div>
-      {visibleLedger.length === 0 ? (
-        <p className="text-[15px] text-slate-400 py-4 text-center">Belum ada transaksi kas.</p>
+
+      {groupedRecentByCategory.groups.length === 0 ? (
+        <div className="py-5 text-center space-y-1.5">
+          <p className="text-[14px] text-slate-400">
+            Belum ada transaksi pada bulan {activeChartMonthLabel}.
+          </p>
+          <button
+            type="button"
+            onClick={() => handleSelectTab('history')}
+            className="text-[12px] font-semibold text-amber-700 hover:underline"
+          >
+            Buka Riwayat bulan lainnya →
+          </button>
+        </div>
       ) : (
-        <ul className="divide-y divide-slate-100 text-[15px]">
-          {visibleLedger.slice(0, 5).map((e) => {
-            const isIncome = e.entry_type === 'rent_in' || e.entry_type === 'deposit_in';
-            const categoryLabel = e.category || e.entry_type;
+        <div className="space-y-2.5">
+          {groupedRecentByCategory.groups.map((group) => {
+            const pct = Math.max(
+              6,
+              Math.round((group.total / groupedRecentByCategory.maxTotal) * 100)
+            );
             return (
-              <li key={e.id} className="py-2.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+              <div
+                key={group.key}
+                className={`rounded-2xl border p-3 space-y-2 ${group.theme.cardBg}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${group.theme.dot}`} />
                     <span
-                      className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full border shrink-0 ${getCategoryBadgeStyle(
-                        categoryLabel,
-                        isIncome
-                      )}`}
+                      className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full border shrink-0 ${group.theme.badge}`}
                     >
-                      {categoryLabel}
+                      {group.theme.label}
                     </span>
-                    <span className="text-[13px] text-slate-500 truncate">
-                      {formatDate(e.entry_date)} • {getMemberLabel(e.created_by)}
+                    <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                      {group.items.length}x
                     </span>
                   </div>
-                  {e.notes && <div className="text-[13px] text-slate-600 truncate mt-0.5">{e.notes}</div>}
+                  <div className={`text-[14px] font-extrabold tabular-nums shrink-0 ${group.theme.amount}`}>
+                    {group.isIncome ? '+' : '-'}
+                    {displayMoney(group.total)}
+                  </div>
                 </div>
-                <div
-                  className={`font-bold tabular-nums shrink-0 ${
-                    isIncome ? 'text-emerald-600' : 'text-rose-600'
-                  }`}
-                >
-                  {isIncome ? '+' : '-'}
-                  {displayMoney(e.amount)}
+
+                <div className="h-1.5 w-full rounded-full bg-white/80 overflow-hidden">
+                  <div
+                    style={{ width: `${pct}%` }}
+                    className={`h-full rounded-full transition-all duration-300 ${group.theme.bar}`}
+                  />
                 </div>
-              </li>
+
+                <ul className="divide-y divide-slate-200/60">
+                  {group.items.map((e) => (
+                    <li
+                      key={e.id}
+                      className="py-1.5 first:pt-0.5 last:pb-0 flex items-center justify-between gap-2 text-[12px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-800 truncate">
+                          {e.notes || group.theme.label}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {formatDate(e.entry_date)} • {getMemberLabel(e.created_by)}
+                        </div>
+                      </div>
+                      <span
+                        className={`font-bold tabular-nums shrink-0 ${
+                          group.isIncome ? 'text-emerald-700' : 'text-slate-700'
+                        }`}
+                      >
+                        {displayMoney(e.amount)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             );
           })}
-        </ul>
+        </div>
       )}
     </div>
   );
 
+  const visibleHistoryCategories = showAllHistoryCategories
+    ? historyCategoryChartData.items
+    : historyCategoryChartData.items.slice(0, 6);
+
   const historyTabContent = (
     <div className="space-y-3.5">
+      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-[14px] font-bold text-slate-800">Ringkasan Anggota</h2>
+            <p className="text-[11px] text-slate-400">
+              {historyPeriod === 'month'
+                ? `Bulan ${currentMonthLabel}`
+                : historyPeriod === 'ytd'
+                  ? `Tahun ${currentYear} (YTD)`
+                  : 'Semua waktu'}{' '}
+              • {periodScopedLedger.length} transaksi
+            </p>
+          </div>
+          <div className="flex items-center bg-slate-100 p-0.5 rounded-xl shrink-0">
+            {[
+              { id: 'month', label: 'Bulan' },
+              { id: 'ytd', label: 'YTD' },
+              { id: 'all', label: 'All' },
+            ].map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  setHistoryPeriod(p.id);
+                  setHistoryCategoryFilter(null);
+                }}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                  historyPeriod === p.id
+                    ? 'bg-slate-900 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {memberHistorySummary.length === 0 ? (
+          <p className="text-[13px] text-slate-400 text-center py-2">
+            Belum ada transaksi pada periode ini.
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            {memberHistorySummary.map((m) => {
+              const active = historyMemberFilter === m.userId;
+              return (
+                <button
+                  key={m.userId}
+                  type="button"
+                  onClick={() => {
+                    setHistoryMemberFilter((prev) => (prev === m.userId ? 'all' : m.userId));
+                    setHistoryCategoryFilter(null);
+                  }}
+                  className={`w-full text-left rounded-xl border px-3 py-2 flex items-center justify-between gap-2 transition ${
+                    active
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50/70 border-slate-200/70 hover:bg-slate-100/80 text-slate-900'
+                  }`}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-[13px] font-bold truncate">{m.label}</span>
+                      <span
+                        className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full border shrink-0 ${
+                          active
+                            ? 'bg-white/15 text-white border-white/25'
+                            : getRoleBadgeStyle(m.role)
+                        }`}
+                      >
+                        {m.role}
+                      </span>
+                    </div>
+                    <div
+                      className={`text-[11px] truncate ${
+                        active ? 'text-slate-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {m.count} transaksi • {m.topCategories.join(', ')}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 space-y-0.5 text-[11px] tabular-nums font-bold">
+                    {m.income > 0 && (
+                      <div className={active ? 'text-emerald-300' : 'text-emerald-600'}>
+                        +{displayCompactMoney(m.income)}
+                      </div>
+                    )}
+                    {m.expense > 0 && (
+                      <div className={active ? 'text-rose-300' : 'text-rose-600'}>
+                        -{displayCompactMoney(m.expense)}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {historyMemberFilter !== 'all' && (
+          <div className="flex items-center justify-between pt-1 text-[11px]">
+            <span className="text-slate-500">
+              Filter aktif: <strong className="text-slate-800">{getMemberLabel(historyMemberFilter)}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setHistoryMemberFilter('all');
+                setHistoryCategoryFilter(null);
+              }}
+              className="font-bold text-amber-700 hover:underline"
+            >
+              Reset
+            </button>
+          </div>
+        )}
+      </div>
+
       {!isStaff && (
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -2987,7 +3515,10 @@ export default function App() {
               <button
                 key={f.id}
                 type="button"
-                onClick={() => setHistoryFilter(f.id)}
+                onClick={() => {
+                  setHistoryFilter(f.id);
+                  setHistoryCategoryFilter(null);
+                }}
                 className={`px-3.5 py-1.5 rounded-full text-[13px] font-bold transition ${
                   historyFilter === f.id
                     ? 'bg-slate-900 text-white'
@@ -3001,6 +3532,118 @@ export default function App() {
           <span className="text-[13px] text-slate-400 tabular-nums">
             {groupedHistory.shownCount}/{filteredLedger.length}
           </span>
+        </div>
+      )}
+
+      {historyCategoryChartData.items.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[14px] font-bold text-slate-800">Grafik per Kategori</h3>
+              <p className="text-[11px] text-slate-400">
+                Ketuk batang untuk melihat transaksi kategori
+              </p>
+            </div>
+            {historyCategoryFilter && (
+              <button
+                type="button"
+                onClick={() => setHistoryCategoryFilter(null)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900 text-white text-[11px] font-bold shrink-0"
+              >
+                <span>Reset</span>
+                <Icons.X size={11} />
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            {visibleHistoryCategories.map((cat) => {
+              const active = historyCategoryFilter === cat.key;
+              const pctOfMax = Math.max(
+                4,
+                Math.round((cat.total / historyCategoryChartData.maxTotal) * 100)
+              );
+              const pctOfGrand =
+                historyCategoryChartData.grandTotal > 0
+                  ? Math.round((cat.total / historyCategoryChartData.grandTotal) * 100)
+                  : 0;
+
+              return (
+                <button
+                  key={cat.key}
+                  type="button"
+                  onClick={() =>
+                    setHistoryCategoryFilter((prev) => (prev === cat.key ? null : cat.key))
+                  }
+                  className={`w-full text-left rounded-xl border px-3 py-2 space-y-1.5 transition ${
+                    active
+                      ? `${cat.theme.cardBg} ring-2 ring-slate-900/15 border-slate-400`
+                      : 'bg-slate-50/60 border-slate-200/70 hover:bg-slate-100/70'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[12px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${cat.theme.dot}`} />
+                      <span className="font-bold text-slate-900 truncate">
+                        {cat.theme.label}
+                      </span>
+                      <span className="text-[10px] font-semibold text-slate-500 shrink-0">
+                        {cat.count}x • {pctOfGrand}%
+                      </span>
+                    </div>
+                    <span className={`font-bold tabular-nums shrink-0 ${cat.theme.amount}`}>
+                      {cat.isIncome ? '+' : '-'}
+                      {displayCompactMoney(cat.total)}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-white border border-slate-200/60 overflow-hidden">
+                    <div
+                      style={{ width: `${pctOfMax}%` }}
+                      className={`h-full rounded-full transition-all duration-300 ${cat.theme.bar}`}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {historyCategoryChartData.items.length > 6 && (
+            <button
+              type="button"
+              onClick={() => setShowAllHistoryCategories((v) => !v)}
+              className="w-full py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[12px] font-bold text-slate-700 transition"
+            >
+              {showAllHistoryCategories
+                ? 'Tampilkan lebih ringkas'
+                : `Lihat semua kategori (${historyCategoryChartData.items.length})`}
+            </button>
+          )}
+        </div>
+      )}
+
+      {activeCategoryMeta && (
+        <div
+          className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] ${activeCategoryMeta.theme.cardBg}`}
+        >
+          <div className="min-w-0">
+            <span className="text-slate-600">Menampilkan: </span>
+            <strong className="text-slate-900">{activeCategoryMeta.theme.label}</strong>
+            <span className="text-slate-500"> ({activeCategoryMeta.count} transaksi)</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className={`font-extrabold tabular-nums ${activeCategoryMeta.theme.amount}`}>
+              {activeCategoryMeta.isIncome ? '+' : '-'}
+              {displayMoney(activeCategoryMeta.total)}
+            </span>
+            <button
+              type="button"
+              onClick={() => setHistoryCategoryFilter(null)}
+              className="p-1 rounded-lg bg-white/80 text-slate-600 hover:text-slate-900 border border-slate-200/70"
+              title="Hapus filter kategori"
+            >
+              <Icons.X size={13} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -3715,12 +4358,12 @@ export default function App() {
                           className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
                         />
                         <input
-                          type="number"
-                          min="0"
+                          type="text"
+                          inputMode="numeric"
                           value={newUnitRate}
-                          onChange={(e) => setNewUnitRate(e.target.value)}
+                          onChange={(e) => setNewUnitRate(formatThousandsId(e.target.value))}
                           placeholder="Tarif / bulan"
-                          className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
+                          className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px] tabular-nums"
                         />
                       </div>
                       <input
@@ -3755,11 +4398,13 @@ export default function App() {
                                     className="border border-slate-300 rounded-xl px-3 py-2 text-[15px]"
                                   />
                                   <input
-                                    type="number"
-                                    min="0"
+                                    type="text"
+                                    inputMode="numeric"
                                     value={editUnitRate}
-                                    onChange={(e) => setEditUnitRate(e.target.value)}
-                                    className="border border-slate-300 rounded-xl px-3 py-2 text-[15px]"
+                                    onChange={(e) =>
+                                      setEditUnitRate(formatThousandsId(e.target.value))
+                                    }
+                                    className="border border-slate-300 rounded-xl px-3 py-2 text-[15px] tabular-nums"
                                   />
                                 </div>
                                 <input
@@ -3901,55 +4546,76 @@ export default function App() {
               {activeTab === 'overview' && (
                 <>
                   <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-lg space-y-3.5">
-                    <div>
-                      <div className="text-[13px] text-slate-400">
-                        Saldo Bersih Kas ({currentProperty.name})
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[12px] text-slate-300 truncate">
+                          {activeCashCardData.label}
+                        </div>
+                        <div className="text-3xl font-extrabold tracking-tight mt-1 tabular-nums">
+                          {cashCardPeriod !== 'all' && activeCashCardData.net > 0 ? '+' : ''}
+                          {displayMoney(activeCashCardData.net)}
+                        </div>
                       </div>
-                      <div className="text-3xl font-extrabold tracking-tight mt-1">
-                        {displayMoney(ledgerSummary.net)}
-                      </div>
-                      <div className="text-[13px] text-slate-400 mt-1.5">
-                        Mode:{' '}
-                        <span className="text-amber-400 font-medium">
-                          {isKostProperty ? 'Kost · Per Kamar' : 'Vila · Full Unit'}
-                        </span>
+                      <div className="flex items-center bg-slate-800 p-0.5 rounded-xl shrink-0">
+                        {[
+                          { id: 'month', label: 'Bln' },
+                          { id: 'ytd', label: 'YTD' },
+                          { id: 'all', label: 'All' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setCashCardPeriod(opt.id)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                              cashCardPeriod === opt.id
+                                ? 'bg-amber-400 text-slate-950 shadow-sm'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
                       </div>
                     </div>
 
-                    <div className="pt-3.5 border-t border-slate-800 flex items-center justify-between text-[13px]">
+                    <div className="pt-3 border-t border-slate-800 grid grid-cols-2 gap-3 text-[13px]">
                       <div>
-                        <div className="text-xs uppercase tracking-wider text-slate-400">
+                        <div className="text-[11px] uppercase tracking-wider text-slate-300">
                           Pemasukan Kas
                         </div>
-                        <div className="text-[15px] font-bold text-emerald-400 mt-0.5">
-                          ↗ {displayMoney(ledgerSummary.income)}
+                        <div className="text-[15px] font-bold text-emerald-400 mt-0.5 tabular-nums">
+                          ↗ {displayMoney(activeCashCardData.income)}
                         </div>
                       </div>
                       <div className="text-right">
-                        <div className="text-xs uppercase tracking-wider text-slate-400">
+                        <div className="text-[11px] uppercase tracking-wider text-slate-300">
                           Pengeluaran
                         </div>
-                        <div className="text-[15px] font-bold text-rose-400 mt-0.5">
-                          ↘ {displayMoney(ledgerSummary.expense)}
+                        <div className="text-[15px] font-bold text-rose-400 mt-0.5 tabular-nums">
+                          ↘ {displayMoney(activeCashCardData.expense)}
                         </div>
                       </div>
+                    </div>
+
+                    <div className="text-[11px] text-slate-300/90 truncate">
+                      {activeCashCardData.compareText}
                     </div>
 
                     {receivablesSummary.totalPending > 0 && (
                       <div className="pt-3 border-t border-slate-800 grid grid-cols-2 gap-2 text-[12px]">
                         <div className="bg-slate-800/70 rounded-xl px-3 py-2">
-                          <div className="text-slate-400">
+                          <div className="text-slate-300">
                             Belum Lunas ({receivablesSummary.unpaidCount})
                           </div>
-                          <div className="font-bold text-amber-300 mt-0.5">
+                          <div className="font-bold text-amber-300 mt-0.5 tabular-nums">
                             {displayMoney(receivablesSummary.unpaidAmount)}
                           </div>
                         </div>
                         <div className="bg-slate-800/70 rounded-xl px-3 py-2">
-                          <div className="text-slate-400">
+                          <div className="text-slate-300">
                             Menunggu Cair ({receivablesSummary.pendingPayoutCount})
                           </div>
-                          <div className="font-bold text-sky-300 mt-0.5">
+                          <div className="font-bold text-sky-300 mt-0.5 tabular-nums">
                             {displayMoney(receivablesSummary.pendingPayoutAmount)}
                           </div>
                         </div>
@@ -3992,7 +4658,10 @@ export default function App() {
                       onClick={() => setGuestModalType('checked_in')}
                       className="text-left bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 hover:border-emerald-300 active:scale-[0.99] transition"
                     >
-                      <div className="text-xs text-slate-500">Sedang Menginap</div>
+                      <div className="flex items-start justify-between gap-1 text-xs text-slate-500">
+                        <span>Sedang Menginap</span>
+                        <Icons.ChevronRight size={13} className="text-slate-400 shrink-0 mt-0.5" />
+                      </div>
                       <div className="text-xl font-extrabold text-emerald-600 mt-1">
                         {checkedInBookings.length}{' '}
                         <span className="text-xs font-normal text-slate-500">tamu</span>
@@ -4004,7 +4673,10 @@ export default function App() {
                       onClick={() => setGuestModalType('confirmed')}
                       className="text-left bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 hover:border-amber-300 active:scale-[0.99] transition"
                     >
-                      <div className="text-xs text-slate-500">Akan Datang</div>
+                      <div className="flex items-start justify-between gap-1 text-xs text-slate-500">
+                        <span>Akan Datang</span>
+                        <Icons.ChevronRight size={13} className="text-slate-400 shrink-0 mt-0.5" />
+                      </div>
                       <div className="text-xl font-extrabold text-amber-600 mt-1">
                         {upcomingBookings.length}{' '}
                         <span className="text-xs font-normal text-slate-500">tamu</span>
@@ -4207,11 +4879,15 @@ export default function App() {
               setEditBookingForm((prev) => ({ ...prev, checkIn: nextIn, checkOut: nextOut }));
             } else {
               setBookingForm((prev) => {
-                const nextTotal =
-                  !isKostProperty && !prev.totalAmount && selectedBookingUnit?.base_rate > 0
-                    ? String(diffNights(nextIn, nextOut) * Number(selectedBookingUnit.base_rate))
+                const autoTotal =
+                  !isKostProperty &&
+                  !parseDigitsToNumber(prev.totalAmount) &&
+                  selectedBookingUnit?.base_rate > 0
+                    ? formatThousandsId(
+                        diffNights(nextIn, nextOut) * Number(selectedBookingUnit.base_rate)
+                      )
                     : prev.totalAmount;
-                return { ...prev, checkIn: nextIn, checkOut: nextOut, totalAmount: nextTotal };
+                return { ...prev, checkIn: nextIn, checkOut: nextOut, totalAmount: autoTotal };
               });
             }
           }}

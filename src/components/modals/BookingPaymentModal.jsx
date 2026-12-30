@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Icons } from '../Icons';
 import { formatDate, formatRupiah } from '../../lib/formatters';
+import { formatThousandsId, parseDigitsToNumber } from '../../lib/moneyInput';
 
 export default function BookingPaymentModal({
   booking,
@@ -23,7 +24,7 @@ export default function BookingPaymentModal({
 
   const isAirbnbPending =
     booking.payment_scheme === 'airbnb_payout' && booking.payment_status === 'pending_payout';
-  const amountNum = Number(form.amount || 0);
+  const amountNum = parseDigitsToNumber(form.amount);
   const isRentOrPayout = form.kind === 'rent' || form.kind === 'payout';
   const isOverpaying = isRentOrPayout && amountNum > remaining;
   const overpayAmount = Math.max(0, amountNum - remaining);
@@ -96,13 +97,15 @@ export default function BookingPaymentModal({
             <div>
               <label className="block text-xs font-bold text-slate-600 mb-1">Nominal (Rp)</label>
               <input
-                type="number"
+                type="text"
+                inputMode="numeric"
                 required
-                min="1"
                 value={form.amount}
-                onChange={(e) => setForm((prev) => ({ ...prev, amount: e.target.value }))}
-                placeholder={remaining > 0 ? `Sisa ${remaining}` : 'Contoh: 500000'}
-                className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-2.5 text-[15px] font-semibold"
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, amount: formatThousandsId(e.target.value) }))
+                }
+                placeholder={remaining > 0 ? `Sisa ${formatThousandsId(remaining)}` : 'Contoh: 500.000'}
+                className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-2.5 text-[15px] font-semibold tabular-nums"
               />
             </div>
 
