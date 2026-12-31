@@ -103,14 +103,24 @@ function getRoleBadgeStyle(role) {
 
 function getCategoryCardTheme(category, isIncome) {
   const key = String(category || '').toLowerCase();
-  if (isIncome || key === 'sewa') {
+  if (isIncome || key === 'sewa' || key === 'deposit') {
     return {
       cardBg: 'bg-emerald-50/45 border-emerald-200/70',
       badge: 'bg-emerald-100 text-emerald-800 border-emerald-200',
       dot: 'bg-emerald-500',
       bar: 'bg-emerald-500',
       amount: 'text-emerald-700',
-      label: key === 'sewa' ? 'Sewa' : 'Pemasukan',
+      label: key === 'sewa' ? 'Sewa' : key === 'deposit' ? 'Deposit' : 'Pemasukan',
+    };
+  }
+  if (key === 'deposit_refund') {
+    return {
+      cardBg: 'bg-amber-50/55 border-amber-200/70',
+      badge: 'bg-amber-100 text-amber-800 border-amber-200',
+      dot: 'bg-amber-500',
+      bar: 'bg-amber-500',
+      amount: 'text-amber-700',
+      label: 'Refund Deposit',
     };
   }
   if (key === 'gaji') {
@@ -206,6 +216,7 @@ export default function App() {
   const accountMenuRef = useRef(null);
   const mainScrollRef = useRef(null);
   const touchStartYRef = useRef(null);
+  const autoFilledTotalRef = useRef('');
 
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
@@ -282,6 +293,17 @@ export default function App() {
     status: 'confirmed',
   });
   const [savingBooking, setSavingBooking] = useState(false);
+  const [savingNewBooking, setSavingNewBooking] = useState(false);
+
+  const [checkoutDepositBooking, setCheckoutDepositBooking] = useState(null);
+  const [checkoutDepositForm, setCheckoutDepositForm] = useState({
+    action: 'full_refund',
+    refundAmount: '',
+    deductionAmount: '',
+    deductionCategory: 'maintenance',
+    notes: '',
+  });
+  const [savingCheckoutDeposit, setSavingCheckoutDeposit] = useState(false);
 
   const [payingBooking, setPayingBooking] = useState(null);
   const [paymentForm, setPaymentForm] = useState({
@@ -786,41 +808,60 @@ export default function App() {
       const remaining = Math.max(0, total - paidRent);
       const isPaid = total > 0 && remaining === 0;
 
-      return { list, paidRent, remaining, total, isPaid };
+      const depositRefunded = list
+        .filter((p) => p.status === 'paid' && p.kind === 'refund')
+        .reduce((s, p) => s + Number(p.amount || 0), 0);
+
+      return { list, paidRent, remaining, total, isPaid, depositRefunded };
     },
     [paymentsByBookingId, ledger]
   );
 
   const openPaymentModal = (b) => {
     const summary = getBookingPaymentSummary(b);
-    const isAirbnb = b.payment_scheme === 'airbnb_payout';
+    const defaultKind = b.payment_scheme === 'airbnb_payout' ? 'payout' : 'rent';
     setGuestModalType(null);
     setPayingBooking(b);
     setPaymentForm({
-      kind: isAirbnb ? 'payout' : 'rent',
-      amount: summary.remaining > 0 ? formatThousandsId(summary.remaining) : '',
+      kind: defaultKind,
+      amount: summary.remaining > 0 ? String(summary.remaining) : '',
       paidAt: getLocalTodayIso(),
-      label: isAirbnb ? 'Payout Airbnb H+1' : summary.paidRent > 0 ? 'Pelunasan' : 'DP / Termin 1',
+      label:
+        defaultKind === 'payout'
+          ? 'Payout Airbnb H+1'
+          : summary.paidRent > 0
+            ? 'Pelunasan'
+            : 'DP / Termin 1',
     });
   };
 
   const handleSaveBookingPayment = async (e) => {
     e.preventDefault();
-    if (!payingBooking || !currentProperty || !session?.user?.id) return;
+    if (savingPayment || !payingBooking || !currentProperty || !session?.user?.id) return;
     const amt = parseDigitsToNumber(paymentForm.amount);
     if (!(amt > 0)) return showToast('Nominal harus lebih dari 0.', 'error');
 
     const paidAtIso = String(paymentForm.paidAt || '').trim() || getLocalTodayIso();
-    const isDeposit = paymentForm.kind === 'deposit';
+    const expectedKind = payingBooking.payment_scheme === 'airbnb_payout' ? 'payout' : 'rent';
+    const effectiveKind =
+      paymentForm.kind === 'deposit'
+        ? 'deposit'
+        : paymentForm.kind === 'rent' || paymentForm.kind === 'payout'
+          ? paymentForm.kind
+          : expectedKind;
+    const isDeposit = effectiveKind === 'deposit';
     const prev = getBookingPaymentSummary(payingBooking);
 
     if (!isDeposit) {
       if (prev.remaining <= 0) {
-        return showToast('Reservasi ini sudah lunas. Tidak perlu mencatat pelunasan lagi.', 'error');
+        return showToast(
+          'Tagihan sewa reservasi ini sudah lunas. Perbarui rate/total tagihan dulu jika ada kenaikan.',
+          'error'
+        );
       }
       if (amt > prev.remaining) {
         return showToast(
-          `Nominal melebihi sisa tagihan (${formatRupiah(prev.remaining)}).`,
+          `Nominal melebihi sisa tagihan (${formatRupiah(prev.remaining)}). Perbarui rate reservasi jika tagihan sah lebih besar.`,
           'error'
         );
       }
@@ -829,7 +870,8 @@ export default function App() {
     setSavingPayment(true);
     try {
       const labelText =
-        paymentForm.label?.trim() || (isDeposit ? 'Deposit' : 'Pembayaran Sewa');
+        paymentForm.label?.trim() ||
+        (isDeposit ? 'Deposit' : effectiveKind === 'payout' ? 'Payout Airbnb / OTA' : 'Pembayaran Sewa');
       const noteText = [labelText, payingBooking.guest_name].filter(Boolean).join(' - ');
       const periodMonthIso = `${paidAtIso.slice(0, 7)}-01`;
       const clientMutationId = createMutationId();
@@ -841,10 +883,10 @@ export default function App() {
           unit_id: payingBooking.unit_id || null,
           booking_id: payingBooking.id,
           entry_type: isDeposit ? 'deposit_in' : 'rent_in',
-          category: 'sewa',
+          category: isDeposit ? 'deposit' : 'sewa',
           amount: amt,
           entry_date: paidAtIso,
-          period_month: periodMonthIso,
+          period_month: isDeposit ? null : periodMonthIso,
           notes: noteText,
           client_mutation_id: clientMutationId,
           created_by: session.user.id,
@@ -854,7 +896,7 @@ export default function App() {
       if (ledgerErr) throw ledgerErr;
 
       const pendingRow = (prev.list || []).find(
-        (p) => p.status === 'pending' && p.kind === paymentForm.kind && !p.ledger_entry_id
+        (p) => p.status === 'pending' && p.kind === effectiveKind && !p.ledger_entry_id
       );
 
       if (pendingRow) {
@@ -874,7 +916,7 @@ export default function App() {
         const { error: bpErr } = await supabase.from('booking_payments').insert({
           property_id: currentProperty.id,
           booking_id: payingBooking.id,
-          kind: paymentForm.kind,
+          kind: effectiveKind,
           label: labelText,
           amount: amt,
           paid_at: paidAtIso,
@@ -894,6 +936,15 @@ export default function App() {
           .update({ payment_status: nextStatus })
           .eq('id', payingBooking.id)
           .eq('property_id', currentProperty.id);
+      } else {
+        await supabase
+          .from('bookings')
+          .update({
+            deposit_amount: Math.max(Number(payingBooking.deposit_amount || 0), amt),
+            deposit_status: 'held',
+          })
+          .eq('id', payingBooking.id)
+          .eq('property_id', currentProperty.id);
       }
 
       setPayingBooking(null);
@@ -903,6 +954,169 @@ export default function App() {
       showToast(`Gagal mencatat pembayaran: ${err.message}`, 'error');
     } finally {
       setSavingPayment(false);
+    }
+  };
+
+  const applyCheckoutStatusUpdate = async (bookingId, nextStatus = 'checked_out') => {
+    const { data, error } = await supabase
+      .from('bookings')
+      .update({ status: nextStatus })
+      .eq('id', bookingId)
+      .eq('property_id', currentProperty.id)
+      .select();
+    if (error) throw error;
+    if (!data || data.length === 0) {
+      throw new Error('Tidak ada baris yang ter-update.');
+    }
+  };
+
+  const openCheckoutDepositModal = (b) => {
+    const depAmt = Number(b.deposit_amount || 0);
+    setGuestModalType(null);
+    setCheckoutDepositBooking(b);
+    setCheckoutDepositForm({
+      action: 'full_refund',
+      refundAmount: depAmt > 0 ? formatThousandsId(depAmt) : '0',
+      deductionAmount: '',
+      deductionCategory: 'maintenance',
+      notes: '',
+    });
+  };
+
+  const handleConfirmCheckoutDeposit = async (e) => {
+    e.preventDefault();
+    if (!checkoutDepositBooking || !currentProperty || !session?.user?.id) return;
+    const b = checkoutDepositBooking;
+    const depAmt = Number(b.deposit_amount || 0);
+    const today = getLocalTodayIso();
+    const action = checkoutDepositForm.action;
+
+    const deductionInput = parseDigitsToNumber(checkoutDepositForm.deductionAmount);
+    const autoRefund = Math.max(0, depAmt - deductionInput);
+
+    if (action === 'partial_refund') {
+      if (!(deductionInput > 0) || deductionInput > depAmt) {
+        return showToast(
+          `Potongan kerusakan harus antara Rp 1 dan ${formatRupiah(depAmt)}.`,
+          'error'
+        );
+      }
+    }
+
+    setSavingCheckoutDeposit(true);
+    try {
+      let nextDepositStatus = b.deposit_status || 'unpaid';
+      const customNote = checkoutDepositForm.notes.trim();
+
+      if (action === 'full_refund') {
+        if (depAmt > 0) {
+          const { data: refundLedger, error: lErr } = await supabase
+            .from('ledger_entries')
+            .insert({
+              property_id: currentProperty.id,
+              unit_id: b.unit_id || null,
+              booking_id: b.id,
+              entry_type: 'deposit_refund',
+              category: 'deposit_refund',
+              amount: depAmt,
+              entry_date: today,
+              notes: [customNote || 'Pengembalian deposit penuh', b.guest_name]
+                .filter(Boolean)
+                .join(' - '),
+              client_mutation_id: createMutationId(),
+              created_by: session.user.id,
+            })
+            .select()
+            .single();
+          if (lErr) throw lErr;
+
+          await supabase.from('booking_payments').insert({
+            property_id: currentProperty.id,
+            booking_id: b.id,
+            kind: 'refund',
+            label: 'Refund Deposit Penuh',
+            amount: depAmt,
+            paid_at: today,
+            status: 'paid',
+            ledger_entry_id: refundLedger?.id || null,
+            created_by: session.user.id,
+          });
+        }
+        nextDepositStatus = 'refunded';
+      } else if (action === 'partial_refund') {
+        if (autoRefund > 0) {
+          const { data: refundLedger, error: lErr } = await supabase
+            .from('ledger_entries')
+            .insert({
+              property_id: currentProperty.id,
+              unit_id: b.unit_id || null,
+              booking_id: b.id,
+              entry_type: 'deposit_refund',
+              category: 'deposit_refund',
+              amount: autoRefund,
+              entry_date: today,
+              notes: [customNote || 'Pengembalian deposit sebagian', b.guest_name]
+                .filter(Boolean)
+                .join(' - '),
+              client_mutation_id: createMutationId(),
+              created_by: session.user.id,
+            })
+            .select()
+            .single();
+          if (lErr) throw lErr;
+
+          await supabase.from('booking_payments').insert({
+            property_id: currentProperty.id,
+            booking_id: b.id,
+            kind: 'refund',
+            label: 'Refund Deposit Sebagian',
+            amount: autoRefund,
+            paid_at: today,
+            status: 'paid',
+            ledger_entry_id: refundLedger?.id || null,
+            created_by: session.user.id,
+          });
+        }
+
+        if (deductionInput > 0) {
+          const { error: expErr } = await supabase.from('ledger_entries').insert({
+            property_id: currentProperty.id,
+            unit_id: b.unit_id || null,
+            booking_id: b.id,
+            entry_type: 'expense',
+            category: checkoutDepositForm.deductionCategory || 'maintenance',
+            amount: deductionInput,
+            entry_date: today,
+            notes: [customNote || 'Potongan deposit (kerusakan/tagihan)', b.guest_name]
+              .filter(Boolean)
+              .join(' - '),
+            client_mutation_id: createMutationId(),
+            created_by: session.user.id,
+          });
+          if (expErr) throw expErr;
+        }
+        nextDepositStatus = 'partially_refunded';
+      } else if (action === 'forfeit') {
+        nextDepositStatus = 'forfeited';
+      }
+
+      const { error: bErr } = await supabase
+        .from('bookings')
+        .update({
+          status: 'checked_out',
+          deposit_status: nextDepositStatus,
+        })
+        .eq('id', b.id)
+        .eq('property_id', currentProperty.id);
+      if (bErr) throw bErr;
+
+      setCheckoutDepositBooking(null);
+      showToast('Check-out & penyelesaian deposit berhasil disimpan.');
+      await loadPropertyData(currentProperty.id);
+    } catch (err) {
+      showToast(`Gagal memproses deposit check-out: ${err.message}`, 'error');
+    } finally {
+      setSavingCheckoutDeposit(false);
     }
   };
 
@@ -1086,6 +1300,7 @@ export default function App() {
       setEditingUnitId(null);
       setEditingEntry(null);
       setEditingBooking(null);
+      setCheckoutDepositBooking(null);
       setPayingBooking(null);
       setGuestModalType(null);
       setCalendarUnitFilter('all');
@@ -1181,6 +1396,21 @@ export default function App() {
     () => units.find((u) => u.id === (isKostProperty ? bookingForm.unitId : units[0]?.id)) || null,
     [units, isKostProperty, bookingForm.unitId]
   );
+
+  useEffect(() => {
+    if (!isKostProperty) return;
+    const baseRate = Number(selectedBookingUnit?.base_rate || 0);
+    if (!(baseRate > 0)) return;
+    const months = Math.max(1, Number(bookingForm.billingMonths) || 1);
+    const formattedAuto = formatThousandsId(baseRate * months);
+    setBookingForm((prev) => {
+      const currentTrimmed = String(prev.totalAmount || '').trim();
+      const canAutoFill = currentTrimmed === '' || currentTrimmed === autoFilledTotalRef.current;
+      if (!canAutoFill || prev.totalAmount === formattedAuto) return prev;
+      autoFilledTotalRef.current = formattedAuto;
+      return { ...prev, totalAmount: formattedAuto };
+    });
+  }, [isKostProperty, selectedBookingUnit?.id, selectedBookingUnit?.base_rate, bookingForm.billingMonths]);
 
   const bookedRangesForPicker = useMemo(() => {
     if (datePickerTarget === 'edit' && editingBooking) {
@@ -1417,24 +1647,53 @@ export default function App() {
 
     const summary = getBookingPaymentSummary(editingBooking);
     const isCancelling = status === 'cancelled' && editingBooking.status !== 'cancelled';
+    const depAmount = Number(editingBooking.deposit_amount || 0);
+    const hasHeldDeposit = depAmount > 0 && editingBooking.deposit_status === 'held';
 
     let refundAmount = 0;
-    if (isCancelling && summary.paidRent > 0) {
-      const doRefund = window.confirm(
-        `Reservasi ini sudah tercatat masuk kas ${formatRupiah(summary.paidRent)}.\n\n` +
-          `OK = Catat refund keluar ke kas\n` +
-          `Cancel = Anggap hangus (kas tetap masuk)`
-      );
-      if (doRefund) {
-        const raw = window.prompt(
-          `Nominal refund (maks. ${formatRupiah(summary.paidRent)}):`,
-          String(summary.paidRent)
+    let depositRefundAmount = 0;
+    let nextDepositStatus = editingBooking.deposit_status || 'unpaid';
+
+    if (isCancelling) {
+      if (summary.paidRent > 0) {
+        const doRefund = window.confirm(
+          `Reservasi ini sudah tercatat masuk kas sewa ${formatRupiah(summary.paidRent)}.\n\n` +
+            `OK = Catat refund sewa keluar ke kas\n` +
+            `Cancel = Anggap hangus (kas sewa tetap masuk)`
         );
-        const parsed = parseDigitsToNumber(raw);
-        if (!Number.isFinite(parsed) || parsed <= 0 || parsed > summary.paidRent) {
-          return showToast('Nominal refund tidak valid. Pembatalan dibatalkan.', 'error');
+        if (doRefund) {
+          const raw = window.prompt(
+            `Nominal refund sewa (maks. ${formatRupiah(summary.paidRent)}):`,
+            String(summary.paidRent)
+          );
+          const parsed = parseDigitsToNumber(raw);
+          if (!Number.isFinite(parsed) || parsed <= 0 || parsed > summary.paidRent) {
+            return showToast('Nominal refund sewa tidak valid. Pembatalan dibatalkan.', 'error');
+          }
+          refundAmount = parsed;
         }
-        refundAmount = parsed;
+      }
+
+      if (hasHeldDeposit) {
+        const refundDep = window.confirm(
+          `Deposit ditahan sebesar ${formatRupiah(depAmount)}.\n\n` +
+            `OK = Kembalikan deposit ke tamu\n` +
+            `Cancel = Deposit hangus (forfeited)`
+        );
+        if (refundDep) {
+          const rawDep = window.prompt(
+            `Nominal refund deposit (maks. ${formatRupiah(depAmount)}):`,
+            String(depAmount)
+          );
+          const parsedDep = parseDigitsToNumber(rawDep);
+          if (!Number.isFinite(parsedDep) || parsedDep <= 0 || parsedDep > depAmount) {
+            return showToast('Nominal refund deposit tidak valid. Pembatalan dibatalkan.', 'error');
+          }
+          depositRefundAmount = parsedDep;
+          nextDepositStatus = parsedDep >= depAmount ? 'refunded' : 'partially_refunded';
+        } else {
+          nextDepositStatus = 'forfeited';
+        }
       }
     }
 
@@ -1454,6 +1713,7 @@ export default function App() {
           check_out: nextOut,
           status,
           payment_status: nextPaymentStatus,
+          deposit_status: nextDepositStatus,
         })
         .eq('id', editingBooking.id)
         .eq('property_id', currentProperty.id)
@@ -1472,21 +1732,21 @@ export default function App() {
           .eq('status', 'pending');
       }
 
+      const currentTodayIso = getLocalTodayIso();
+
       if (refundAmount > 0) {
-        const currentTodayIso = getLocalTodayIso();
-        const clientMutationId = createMutationId();
         const { data: refundLedger, error: refundLedgerErr } = await supabase
           .from('ledger_entries')
           .insert({
             property_id: currentProperty.id,
             unit_id: editingBooking.unit_id || null,
             booking_id: editingBooking.id,
-            entry_type: 'deposit_refund',
+            entry_type: 'expense',
             category: 'lainnya',
             amount: refundAmount,
             entry_date: currentTodayIso,
-            notes: `Refund cancel - ${guestName.trim()}`,
-            client_mutation_id: clientMutationId,
+            notes: `Refund sewa cancel - ${guestName.trim()}`,
+            client_mutation_id: createMutationId(),
             created_by: session.user.id,
           })
           .select()
@@ -1497,7 +1757,7 @@ export default function App() {
           property_id: currentProperty.id,
           booking_id: editingBooking.id,
           kind: 'refund',
-          label: 'Refund Pembatalan',
+          label: 'Refund Sewa Pembatalan',
           amount: refundAmount,
           paid_at: currentTodayIso,
           status: 'paid',
@@ -1506,12 +1766,40 @@ export default function App() {
         });
       }
 
+      if (depositRefundAmount > 0) {
+        const { data: depLedger, error: depLedgerErr } = await supabase
+          .from('ledger_entries')
+          .insert({
+            property_id: currentProperty.id,
+            unit_id: editingBooking.unit_id || null,
+            booking_id: editingBooking.id,
+            entry_type: 'deposit_refund',
+            category: 'deposit_refund',
+            amount: depositRefundAmount,
+            entry_date: currentTodayIso,
+            notes: `Refund deposit cancel - ${guestName.trim()}`,
+            client_mutation_id: createMutationId(),
+            created_by: session.user.id,
+          })
+          .select()
+          .single();
+        if (depLedgerErr) throw depLedgerErr;
+
+        await supabase.from('booking_payments').insert({
+          property_id: currentProperty.id,
+          booking_id: editingBooking.id,
+          kind: 'refund',
+          label: 'Refund Deposit Pembatalan',
+          amount: depositRefundAmount,
+          paid_at: currentTodayIso,
+          status: 'paid',
+          ledger_entry_id: depLedger?.id || null,
+          created_by: session.user.id,
+        });
+      }
+
       setEditingBooking(null);
-      showToast(
-        refundAmount > 0
-          ? `Reservasi dibatalkan & refund ${formatRupiah(refundAmount)} dicatat.`
-          : 'Jadwal reservasi diperbarui.'
-      );
+      showToast('Jadwal reservasi diperbarui.');
       await loadPropertyData(currentProperty.id);
     } catch (err) {
       showToast(`Gagal memperbarui reservasi: ${err.message}`, 'error');
@@ -1629,6 +1917,14 @@ export default function App() {
     });
     return { income, expense, net: income - expense };
   }, [ledger]);
+
+  const heldDepositSummary = useMemo(() => {
+    const heldBookings = bookings.filter(
+      (b) => b.status !== 'cancelled' && b.deposit_status === 'held' && Number(b.deposit_amount || 0) > 0
+    );
+    const totalHeld = heldBookings.reduce((s, b) => s + Number(b.deposit_amount || 0), 0);
+    return { count: heldBookings.length, totalHeld };
+  }, [bookings]);
 
   const cashPeriodSummary = useMemo(() => {
     const monthly = { income: 0, expense: 0, net: 0 };
@@ -2527,9 +2823,17 @@ export default function App() {
 
   const handleCreateBooking = async (e) => {
     e.preventDefault();
+    if (savingNewBooking) return;
     if (!currentProperty || !bookingForm.guestName.trim() || !bookingForm.checkIn || !bookingForm.checkOut) {
       return;
     }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return showToast(
+        'Pembuatan reservasi baru membutuhkan koneksi internet agar tidak terjadi double booking.',
+        'error'
+      );
+    }
+
     const targetUnitId = isKostProperty ? bookingForm.unitId : units[0]?.id || '';
     if (isKostProperty && !targetUnitId) {
       return showToast('Tambahkan kamar Kost terlebih dahulu di Kelola Unit.', 'error');
@@ -2538,17 +2842,9 @@ export default function App() {
       return showToast('Tanggal keluar / akhir harus lebih besar dari tanggal masuk.', 'error');
     }
 
+    setSavingNewBooking(true);
     try {
-      const unit = units.find((u) => u.id === targetUnitId);
-      const months = isKostProperty ? Math.max(1, Number(bookingForm.billingMonths) || 1) : 1;
-      const parsedTotal = parseDigitsToNumber(bookingForm.totalAmount);
-      const total = parsedTotal > 0 ? parsedTotal : Number(unit?.base_rate || 0) * months;
-      const channel = bookingForm.channel || 'direct';
-      const isOtaChannel = !isKostProperty && (channel === 'airbnb' || channel === 'ota');
-      const scheme = isOtaChannel ? 'airbnb_payout' : bookingForm.paymentScheme || 'cash_full';
-      const deposit = isOtaChannel ? 0 : parseDigitsToNumber(bookingForm.depositAmount);
-
-      const overlap =
+      const localOverlap =
         targetUnitId &&
         bookings.some(
           (b) =>
@@ -2557,20 +2853,64 @@ export default function App() {
             b.check_in < bookingForm.checkOut &&
             b.check_out > bookingForm.checkIn
         );
-      if (overlap) {
-        return showToast('Tanggal bentrok dengan reservasi aktif pada unit ini.', 'error');
+      if (localOverlap) {
+        showToast('Tanggal bentrok dengan reservasi aktif pada unit ini.', 'error');
+        return;
       }
 
-      const initialPaid = !bookingForm.recordInitialCash
-        ? 0
-        : scheme === 'cash_full'
-          ? total
-          : scheme === 'installment'
-            ? Math.min(
-                total || Infinity,
-                Math.max(0, parseDigitsToNumber(bookingForm.initialPaidAmount))
-              )
+      let conflictQuery = supabase
+        .from('bookings')
+        .select('id, guest_name, check_in, check_out')
+        .eq('property_id', currentProperty.id)
+        .neq('status', 'cancelled')
+        .lt('check_in', bookingForm.checkOut)
+        .gt('check_out', bookingForm.checkIn)
+        .limit(1);
+
+      if (targetUnitId) {
+        conflictQuery = conflictQuery.eq('unit_id', targetUnitId);
+      }
+
+      const { data: conflicts, error: conflictErr } = await conflictQuery;
+      if (conflictErr) throw conflictErr;
+      if (conflicts && conflicts.length > 0) {
+        const c = conflicts[0];
+        showToast(
+          `Tanggal bentrok dengan ${c.guest_name} (${formatDate(c.check_in)} → ${formatDate(c.check_out)}).`,
+          'error'
+        );
+        await loadPropertyData(currentProperty.id);
+        return;
+      }
+
+      const unit = units.find((u) => u.id === targetUnitId);
+      const months = isKostProperty ? Math.max(1, Number(bookingForm.billingMonths) || 1) : 1;
+      const parsedTotal = parseDigitsToNumber(bookingForm.totalAmount);
+      const total =
+        parsedTotal > 0
+          ? parsedTotal
+          : isKostProperty
+            ? Number(unit?.base_rate || 0) * months
             : 0;
+      const channel = bookingForm.channel || 'direct';
+      const isOtaChannel = !isKostProperty && (channel === 'airbnb' || channel === 'ota');
+      const deposit = isOtaChannel ? 0 : parseDigitsToNumber(bookingForm.depositAmount);
+      const rawPaidInput = parseDigitsToNumber(bookingForm.initialPaidAmount);
+
+      if (!isOtaChannel && total > 0 && rawPaidInput > total) {
+        showToast(
+          'Nominal bayar melebihi total tagihan. Perbarui rate/total reservasi terlebih dahulu.',
+          'error'
+        );
+        return;
+      }
+
+      const initialPaid = isOtaChannel ? 0 : Math.max(0, rawPaidInput);
+      const scheme = isOtaChannel
+        ? 'airbnb_payout'
+        : initialPaid > 0 && initialPaid < total
+          ? 'installment'
+          : 'cash_full';
 
       const paymentStatus =
         scheme === 'airbnb_payout'
@@ -2603,7 +2943,7 @@ export default function App() {
           billing_months: months,
           total_amount: total,
           deposit_amount: deposit,
-          deposit_status: deposit > 0 && bookingForm.recordInitialCash ? 'held' : 'unpaid',
+          deposit_status: deposit > 0 ? 'held' : 'unpaid',
           paid_until: paidUntil,
           channel,
           payment_scheme: scheme,
@@ -2628,7 +2968,7 @@ export default function App() {
             amount: initialPaid,
             entry_date: bookingForm.checkIn,
             period_month: isKostProperty ? `${bookingForm.checkIn.slice(0, 7)}-01` : null,
-            notes: `${scheme === 'installment' ? 'DP' : 'Sewa'} ${bookingForm.guestName.trim()}`,
+            notes: `${initialPaid < total ? 'DP / Cicilan' : 'Sewa'} ${bookingForm.guestName.trim()}`,
             client_mutation_id: rentMutationId,
             created_by: session.user.id,
           })
@@ -2639,7 +2979,7 @@ export default function App() {
           property_id: currentProperty.id,
           booking_id: created.id,
           kind: 'rent',
-          label: scheme === 'installment' ? 'DP / Pembayaran Awal' : 'Cash Lunas',
+          label: initialPaid < total ? 'DP / Pembayaran Awal' : 'Cash Lunas',
           amount: initialPaid,
           paid_at: bookingForm.checkIn,
           status: 'paid',
@@ -2659,7 +2999,7 @@ export default function App() {
         });
       }
 
-      if (deposit > 0 && bookingForm.recordInitialCash) {
+      if (deposit > 0) {
         const depMutationId = createMutationId();
         const { data: depLedger } = await supabase
           .from('ledger_entries')
@@ -2668,7 +3008,7 @@ export default function App() {
             unit_id: targetUnitId || null,
             booking_id: created.id,
             entry_type: 'deposit_in',
-            category: 'sewa',
+            category: 'deposit',
             amount: deposit,
             entry_date: bookingForm.checkIn,
             notes: `Deposit ${bookingForm.guestName.trim()}`,
@@ -2691,6 +3031,7 @@ export default function App() {
         });
       }
 
+      autoFilledTotalRef.current = '';
       setBookingForm((prev) => ({
         ...prev,
         guestName: '',
@@ -2706,22 +3047,26 @@ export default function App() {
       loadPropertyData(currentProperty.id);
     } catch (err) {
       showToast(err.message, 'error');
+    } finally {
+      setSavingNewBooking(false);
     }
   };
 
   const handleUpdateBookingStatus = async (bookingId, nextStatus) => {
     if (!canEditBookings) return showToast('Hanya owner/manager yang bisa mengubah status.', 'error');
-    try {
-      const { data, error } = await supabase
-        .from('bookings')
-        .update({ status: nextStatus })
-        .eq('id', bookingId)
-        .eq('property_id', currentProperty.id)
-        .select();
-      if (error) throw error;
-      if (!data || data.length === 0) {
-        throw new Error('Tidak ada baris yang ter-update.');
+    if (nextStatus === 'checked_out') {
+      const target = bookings.find((b) => b.id === bookingId);
+      if (
+        target &&
+        Number(target.deposit_amount || 0) > 0 &&
+        target.deposit_status === 'held'
+      ) {
+        openCheckoutDepositModal(target);
+        return;
       }
+    }
+    try {
+      await applyCheckoutStatusUpdate(bookingId, nextStatus);
       showToast(`Status diubah menjadi ${nextStatus}.`);
       await loadPropertyData(currentProperty.id);
     } catch (err) {
@@ -2862,6 +3207,12 @@ export default function App() {
 
   const handleTopUp = async (e) => {
     e.preventDefault();
+    if (isOffline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+      return showToast(
+        'Top-up petty cash membutuhkan koneksi internet agar perhitungan carryover akurat.',
+        'error'
+      );
+    }
     const amount = parseDigitsToNumber(topUpForm.amount);
     if (!currentProperty || !topUpForm.staffId || !(amount > 0)) return;
     try {
@@ -3183,8 +3534,13 @@ export default function App() {
             {formatDate(b.check_in)} → {formatDate(b.check_out)} • {b.status}
           </div>
           {!isStaff && (
-            <div className="flex items-center gap-1.5 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {renderPaymentBadge(b)}
+              {Number(b.deposit_amount || 0) > 0 && (
+                <span className="inline-flex px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200/70 text-[10px] font-bold">
+                  Dep: {b.deposit_status || 'unpaid'} ({displayCompactMoney(b.deposit_amount)})
+                </span>
+              )}
               {b.expected_payout_date && b.payment_status === 'pending_payout' && (
                 <span className="text-[10px] text-slate-400">
                   Est. {formatDate(b.expected_payout_date)}
@@ -4199,6 +4555,10 @@ export default function App() {
     ? getBookingPaymentSummary(payingBooking)
     : { list: [], paidRent: 0, remaining: 0, total: 0 };
 
+  const checkoutDepAmt = Number(checkoutDepositBooking?.deposit_amount || 0);
+  const checkoutDeductionAmt = parseDigitsToNumber(checkoutDepositForm.deductionAmount);
+  const checkoutAutoRefundAmt = Math.max(0, checkoutDepAmt - checkoutDeductionAmt);
+
   return (
     <div className="h-[100dvh] w-full overflow-hidden bg-slate-50 sm:bg-slate-200/70 sm:py-4 flex justify-center items-center font-sans text-slate-900">
       <div className="w-full sm:max-w-md h-full sm:h-[860px] sm:max-h-[92dvh] bg-slate-50 sm:rounded-[32px] sm:shadow-2xl sm:border sm:border-slate-200/90 flex flex-col relative overflow-hidden">
@@ -4924,6 +5284,15 @@ export default function App() {
                       {activeCashCardData.compareText}
                     </div>
 
+                    {heldDepositSummary.totalHeld > 0 && (
+                      <div className="text-[11px] text-amber-200/90 truncate">
+                        Deposit ditahan ({heldDepositSummary.count}):{' '}
+                        <strong className="tabular-nums">
+                          {displayMoney(heldDepositSummary.totalHeld)}
+                        </strong>
+                      </div>
+                    )}
+
                     {receivablesSummary.totalPending > 0 && (
                       <div className="pt-3 border-t border-slate-800 grid grid-cols-2 gap-2 text-[12px]">
                         <div className="bg-slate-800/70 rounded-xl px-3 py-2">
@@ -5018,6 +5387,7 @@ export default function App() {
               {activeTab === 'budget' && (
                 <BudgetTab
                   canManageBudget={canManageBudget}
+                  isOffline={isOffline}
                   displayMoney={displayMoney}
                   staffTopUpSummary={staffTopUpSummary}
                   showTopUpForm={showTopUpForm}
@@ -5103,6 +5473,174 @@ export default function App() {
               </button>
             </div>
           </nav>
+        )}
+
+        {checkoutDepositBooking && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-3"
+            onClick={() => setCheckoutDepositBooking(null)}
+          >
+            <form
+              onSubmit={handleConfirmCheckoutDeposit}
+              className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 p-4 space-y-3.5 safe-bottom"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-[15px] font-bold text-slate-900">
+                    Check-Out & Deposit
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {checkoutDepositBooking.guest_name} • Deposit ditahan{' '}
+                    {formatRupiah(checkoutDepAmt)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCheckoutDepositBooking(null)}
+                  className="p-2 rounded-xl text-slate-500 hover:bg-slate-100"
+                >
+                  <Icons.X size={18} />
+                </button>
+              </div>
+
+              <div className="space-y-2 text-[13px]">
+                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200">
+                  <input
+                    type="radio"
+                    name="depositAction"
+                    checked={checkoutDepositForm.action === 'full_refund'}
+                    onChange={() =>
+                      setCheckoutDepositForm((prev) => ({
+                        ...prev,
+                        action: 'full_refund',
+                        deductionAmount: '',
+                        refundAmount: formatThousandsId(checkoutDepAmt),
+                      }))
+                    }
+                  />
+                  <span>Kembalikan deposit penuh ({formatRupiah(checkoutDepAmt)})</span>
+                </label>
+
+                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200">
+                  <input
+                    type="radio"
+                    name="depositAction"
+                    checked={checkoutDepositForm.action === 'partial_refund'}
+                    onChange={() => {
+                      const ded = parseDigitsToNumber(checkoutDepositForm.deductionAmount);
+                      const safeDed = Math.min(ded, checkoutDepAmt);
+                      setCheckoutDepositForm((prev) => ({
+                        ...prev,
+                        action: 'partial_refund',
+                        deductionAmount: safeDed > 0 ? formatThousandsId(safeDed) : '',
+                        refundAmount: formatThousandsId(Math.max(0, checkoutDepAmt - safeDed)),
+                      }));
+                    }}
+                  />
+                  <span>Potong sebagian (kerusakan / tagihan) & refund sisa</span>
+                </label>
+
+                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200">
+                  <input
+                    type="radio"
+                    name="depositAction"
+                    checked={checkoutDepositForm.action === 'forfeit'}
+                    onChange={() =>
+                      setCheckoutDepositForm((prev) => ({
+                        ...prev,
+                        action: 'forfeit',
+                        deductionAmount: '',
+                        refundAmount: '0',
+                      }))
+                    }
+                  />
+                  <span>Deposit hangus (forfeited)</span>
+                </label>
+              </div>
+
+              {checkoutDepositForm.action === 'partial_refund' && (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[11px] font-semibold text-slate-500">
+                        Potongan (expense)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="0"
+                        value={checkoutDepositForm.deductionAmount}
+                        onChange={(e) => {
+                          const rawDed = parseDigitsToNumber(e.target.value);
+                          const clampedDed = Math.min(rawDed, checkoutDepAmt);
+                          const autoRefund = Math.max(0, checkoutDepAmt - clampedDed);
+                          setCheckoutDepositForm((prev) => ({
+                            ...prev,
+                            deductionAmount: clampedDed > 0 ? formatThousandsId(clampedDed) : '',
+                            refundAmount: formatThousandsId(autoRefund),
+                          }));
+                        }}
+                        className="w-full border border-slate-200 bg-white rounded-xl px-3 py-2 text-[14px] tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-semibold text-slate-500">
+                        Refund ke tamu (otomatis)
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        tabIndex={-1}
+                        value={formatThousandsId(checkoutAutoRefundAmt)}
+                        className="w-full border border-slate-200 bg-slate-100 text-slate-600 rounded-xl px-3 py-2 text-[14px] tabular-nums cursor-not-allowed"
+                      />
+                    </div>
+                  </div>
+                  <select
+                    value={checkoutDepositForm.deductionCategory}
+                    onChange={(e) =>
+                      setCheckoutDepositForm((prev) => ({
+                        ...prev,
+                        deductionCategory: e.target.value,
+                      }))
+                    }
+                    className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3 py-2 text-[14px]"
+                  >
+                    <option value="maintenance">Maintenance / Perbaikan</option>
+                    <option value="cleaning">Cleaning</option>
+                    <option value="lainnya">Lainnya</option>
+                  </select>
+                </div>
+              )}
+
+              <input
+                value={checkoutDepositForm.notes}
+                onChange={(e) =>
+                  setCheckoutDepositForm((prev) => ({ ...prev, notes: e.target.value }))
+                }
+                placeholder="Catatan (opsional)"
+                className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3 py-2.5 text-[14px]"
+              />
+
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCheckoutDepositBooking(null)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-[14px] font-bold text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCheckoutDeposit}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-[14px] font-bold disabled:opacity-60"
+                >
+                  {savingCheckoutDeposit ? 'Menyimpan...' : 'Simpan Check-Out'}
+                </button>
+              </div>
+            </form>
+          </div>
         )}
 
         {guestModalType && (
@@ -5257,6 +5795,8 @@ export default function App() {
           bookingForm={bookingForm}
           setBookingForm={setBookingForm}
           onSubmitBooking={handleCreateBooking}
+          savingBooking={savingNewBooking}
+          isOffline={isOffline}
           staffExpForm={staffExpForm}
           setStaffExpForm={setStaffExpForm}
           onSubmitStaffExpense={handleStaffExpense}

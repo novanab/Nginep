@@ -14,6 +14,7 @@ function formatMonthGroupLabel(monthKey) {
 
 export default function BudgetTab({
   canManageBudget,
+  isOffline = false,
   displayMoney,
   staffTopUpSummary,
   showTopUpForm,
@@ -148,11 +149,18 @@ export default function BudgetTab({
           className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3"
         >
           <h3 className="text-[15px] font-bold text-slate-800">Top-Up Petty Cash Baru</h3>
+          {isOffline && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200/90 text-xs text-amber-800 font-medium">
+              Anda sedang offline. Top-up petty cash membutuhkan koneksi internet agar perhitungan
+              carryover saldo akurat.
+            </div>
+          )}
           <select
             required
+            disabled={isOffline}
             value={topUpForm.staffId}
             onChange={(e) => setTopUpForm((prev) => ({ ...prev, staffId: e.target.value }))}
-            className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[14px]"
+            className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[14px] disabled:opacity-60"
           >
             <option value="">Pilih staff / manager...</option>
             {payableTeamMembers.map((m) => (
@@ -165,22 +173,25 @@ export default function BudgetTab({
             type="text"
             inputMode="numeric"
             required
+            disabled={isOffline}
             placeholder="Nominal top-up (Rp)"
             value={topUpForm.amount}
             onChange={(e) =>
               setTopUpForm((prev) => ({ ...prev, amount: formatThousandsId(e.target.value) }))
             }
-            className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[14px] tabular-nums"
+            className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[14px] tabular-nums disabled:opacity-60"
           />
           <input
+            disabled={isOffline}
             placeholder="Catatan (opsional)"
             value={topUpForm.notes}
             onChange={(e) => setTopUpForm((prev) => ({ ...prev, notes: e.target.value }))}
-            className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[14px]"
+            className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[14px] disabled:opacity-60"
           />
           <label className="flex items-center gap-2 text-[13px] text-slate-600">
             <input
               type="checkbox"
+              disabled={isOffline}
               checked={Boolean(topUpForm.ignoreCarryover)}
               onChange={(e) =>
                 setTopUpForm((prev) => ({ ...prev, ignoreCarryover: e.target.checked }))
@@ -188,8 +199,12 @@ export default function BudgetTab({
             />
             Abaikan carryover saldo sebelumnya
           </label>
-          <button className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl py-3 text-[14px] font-bold">
-            Simpan Top-Up
+          <button
+            type="submit"
+            disabled={isOffline}
+            className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl py-3 text-[14px] font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isOffline ? 'Offline — butuh internet untuk top-up' : 'Simpan Top-Up'}
           </button>
         </form>
       )}
