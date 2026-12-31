@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './lib/supabase';
+import {
+  cacheLedgerSnapshot,
+  createMutationId,
+  discardConflictLedgerEntry,
+  discardPendingLedgerEntry,
+  enqueueLedgerInsert,
+  flushLedgerQueue,
+  getCachedLedger,
+  getConflictQueueItems,
+  getPendingQueueItems,
+  retryConflictLedgerEntry,
+} from './lib/offlineSync';
 import { Icons } from './components/Icons';
 import {
   buildCalendarMonthMeta,
@@ -31,6 +43,26 @@ const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '
 const DEFAULT_CHECK_IN_HOUR = 14;
 const DEFAULT_CHECK_OUT_HOUR = 12;
 const LOCKED_EDIT_CATEGORIES = new Set(['sewa', 'gaji']);
+const HIDE_AMOUNTS_STORAGE_KEY = 'catat_homestay_hide_amounts';
+const SELECTED_PROPERTY_STORAGE_KEY = 'catat_homestay_selected_property_id';
+
+function readSavedPropertyId() {
+  try {
+    return localStorage.getItem(SELECTED_PROPERTY_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeSavedPropertyId(propertyId) {
+  try {
+    if (propertyId) {
+      localStorage.setItem(SELECTED_PROPERTY_STORAGE_KEY, propertyId);
+    } else {
+      localStorage.removeItem(SELECTED_PROPERTY_STORAGE_KEY);
+    }
+  } catch {}
+}
 
 function getLocalTodayIso() {
   const now = new Date();
@@ -145,6 +177,18 @@ function formatCompactRp(n) {
   return `${sign}${abs}`;
 }
 
+function isNetworkFailure(err) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('offline') ||
+    msg.includes('timeout')
+  );
+}
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [authReady, setAuthReady] = useState(false);
@@ -162,6 +206,13 @@ export default function App() {
   const accountMenuRef = useRef(null);
   const mainScrollRef = useRef(null);
   const touchStartYRef = useRef(null);
+
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [conflictQueueItems, setConflictQueueItems] = useState([]);
+  const [syncingQueue, setSyncingQueue] = useState(false);
 
   const earningContainerRef = useRef(null);
   const earningTrackRef = useRef(null);
@@ -213,7 +264,7 @@ export default function App() {
   const [selectedRevenueMonthKey, setSelectedRevenueMonthKey] = useState(null);
   const [hideAmounts, setHideAmounts] = useState(() => {
     try {
-      return localStorage.getItem('catat_homestay_hide_amounts') === '1';
+      return localStorage.getItem(HIDE_AMOUNTS_STORAGE_KEY) === '1';
     } catch {
       return false;
     }
@@ -245,7 +296,7 @@ export default function App() {
   const [propertyMembers, setPropertyMembers] = useState([]);
   const [profilesMap, setProfilesMap] = useState({});
   const [properties, setProperties] = useState([]);
-  const [selectedPropertyId, setSelectedPropertyId] = useState('');
+  const [selectedPropertyId, setSelectedPropertyId] = useState(() => readSavedPropertyId());
   const [units, setUnits] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [bookingPayments, setBookingPayments] = useState([]);
@@ -333,11 +384,16 @@ export default function App() {
   const [savingEmail, setSavingEmail] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
 
+  const selectProperty = useCallback((propertyId) => {
+    setSelectedPropertyId(propertyId || '');
+    writeSavedPropertyId(propertyId || '');
+  }, []);
+
   const toggleHideAmounts = () => {
     setHideAmounts((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem('catat_homestay_hide_amounts', next ? '1' : '0');
+        localStorage.setItem(HIDE_AMOUNTS_STORAGE_KEY, next ? '1' : '0');
       } catch {}
       return next;
     });
@@ -357,6 +413,19 @@ export default function App() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ message, tone });
     toastTimerRef.current = setTimeout(() => setToast(null), 3500);
+  }, []);
+
+  const refreshPendingQueueCount = useCallback(async (propertyId = '') => {
+    try {
+      const items = await getPendingQueueItems();
+      const filtered = propertyId
+        ? items.filter((i) => i.property_id === propertyId)
+        : items;
+      setPendingSyncCount(filtered.length);
+
+      const conflicts = await getConflictQueueItems(propertyId);
+      setConflictQueueItems(conflicts);
+    } catch {}
   }, []);
 
   const applyTrackTransform = useCallback((offsetPx, withTransition) => {
@@ -408,6 +477,17 @@ export default function App() {
       if (calFallbackTimerRef.current) clearTimeout(calFallbackTimerRef.current);
       if (earningFallbackTimerRef.current) clearTimeout(earningFallbackTimerRef.current);
       if (earningRafRef.current) cancelAnimationFrame(earningRafRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
   }, []);
 
@@ -508,9 +588,14 @@ export default function App() {
         setMemberships(memRes.data || []);
         setProperties(props);
         setManageMode(props.length === 0 ? 'units' : null);
-        setSelectedPropertyId((prev) =>
-          props.some((p) => p.id === prev) ? prev : props[0]?.id || ''
-        );
+
+        const savedId = readSavedPropertyId();
+        setSelectedPropertyId((prev) => {
+          const candidate = prev || savedId;
+          const resolved = props.some((p) => p.id === candidate) ? candidate : props[0]?.id || '';
+          writeSavedPropertyId(resolved);
+          return resolved;
+        });
       } catch (err) {
         showToast(`Gagal memuat properti: ${err.message}`, 'error');
       } finally {
@@ -524,6 +609,31 @@ export default function App() {
     async (propertyId) => {
       if (!propertyId) return;
       setLoading(true);
+
+      let cachedRows = [];
+      try {
+        cachedRows = await getCachedLedger(propertyId);
+        if (cachedRows.length > 0) {
+          setLedger(cachedRows);
+        }
+        await refreshPendingQueueCount(propertyId);
+      } catch {}
+
+      try {
+        if (typeof navigator !== 'undefined' && navigator.onLine) {
+          setSyncingQueue(true);
+          const syncRes = await flushLedgerQueue(supabase);
+          if (syncRes.synced > 0) {
+            showToast(`${syncRes.synced} transaksi offline berhasil disinkronkan.`);
+          }
+          if (syncRes.conflicts > 0) {
+            showToast(`${syncRes.conflicts} transaksi perlu dicek (konflik sync).`, 'error');
+          }
+        }
+      } catch {} finally {
+        setSyncingQueue(false);
+      }
+
       try {
         const [uRes, bRes, bpRes, lRes, bgRes, mRes] = await Promise.all([
           supabase.from('units').select('*').eq('property_id', propertyId).order('name'),
@@ -560,10 +670,13 @@ export default function App() {
         if (bgRes.error) throw bgRes.error;
 
         const ledgerRows = lRes.data || [];
+        await cacheLedgerSnapshot(propertyId, ledgerRows);
+        const mergedLedger = await getCachedLedger(propertyId);
+
         setUnits(uRes.data || []);
         setBookings(bRes.data || []);
         setBookingPayments(bpRes.error ? [] : bpRes.data || []);
-        setLedger(ledgerRows);
+        setLedger(mergedLedger.length > 0 ? mergedLedger : ledgerRows);
         setBudgets(bgRes.data || []);
 
         const membersList = mRes.error ? [] : mRes.data || [];
@@ -593,13 +706,54 @@ export default function App() {
           }
         }
       } catch (err) {
-        showToast(`Gagal memuat data: ${err.message}`, 'error');
+        if (cachedRows.length === 0) {
+          showToast(`Gagal memuat data: ${err.message}`, 'error');
+        }
       } finally {
+        await refreshPendingQueueCount(propertyId);
         setLoading(false);
       }
     },
-    [session?.user?.id, showToast]
+    [session?.user?.id, refreshPendingQueueCount, showToast]
   );
+
+  useEffect(() => {
+    if (!isOffline && selectedPropertyId && session?.user?.id) {
+      loadPropertyData(selectedPropertyId);
+    }
+  }, [isOffline, selectedPropertyId, session?.user?.id, loadPropertyData]);
+
+  const currentProperty = useMemo(
+    () => properties.find((p) => p.id === selectedPropertyId) || null,
+    [properties, selectedPropertyId]
+  );
+
+  const handleRetryConflictItem = async (item) => {
+    if (!item || syncingQueue) return;
+    await retryConflictLedgerEntry(item.queue_id);
+    await refreshPendingQueueCount(currentProperty?.id || '');
+    if (typeof navigator !== 'undefined' && navigator.onLine && currentProperty?.id) {
+      await loadPropertyData(currentProperty.id);
+    } else {
+      showToast('Item konflik dikembalikan ke antrean pending.');
+    }
+  };
+
+  const handleDiscardConflictItem = async (item) => {
+    if (!item || syncingQueue) return;
+    const label = item.payload?.notes || item.payload?.category || item.queue_id;
+    const ok = window.confirm(
+      `Buang transaksi konflik "${label}" (${formatRupiah(item.payload?.amount || 0)}) dari antrean lokal?`
+    );
+    if (!ok) return;
+    await discardConflictLedgerEntry(item);
+    if (currentProperty?.id) {
+      const merged = await getCachedLedger(currentProperty.id);
+      setLedger(merged);
+    }
+    await refreshPendingQueueCount(currentProperty?.id || '');
+    showToast('Item konflik dibuang dari antrean lokal.');
+  };
 
   const paymentsByBookingId = useMemo(() => {
     const map = {};
@@ -678,6 +832,7 @@ export default function App() {
         paymentForm.label?.trim() || (isDeposit ? 'Deposit' : 'Pembayaran Sewa');
       const noteText = [labelText, payingBooking.guest_name].filter(Boolean).join(' - ');
       const periodMonthIso = `${paidAtIso.slice(0, 7)}-01`;
+      const clientMutationId = createMutationId();
 
       const { data: ledgerRow, error: ledgerErr } = await supabase
         .from('ledger_entries')
@@ -691,6 +846,7 @@ export default function App() {
           entry_date: paidAtIso,
           period_month: periodMonthIso,
           notes: noteText,
+          client_mutation_id: clientMutationId,
           created_by: session.user.id,
         })
         .select()
@@ -754,16 +910,18 @@ export default function App() {
     if (!session?.user?.id || isRefreshing) return;
     setIsRefreshing(true);
     try {
-      await loadBase(session.user.id);
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        await loadBase(session.user.id);
+      }
       if (selectedPropertyId) {
         await loadPropertyData(selectedPropertyId);
       }
-      showToast('Data diperbarui.');
+      showToast(isOffline ? 'Menampilkan data cache lokal.' : 'Data diperbarui.');
     } finally {
       setIsRefreshing(false);
       setPullDistance(0);
     }
-  }, [session?.user?.id, isRefreshing, loadBase, selectedPropertyId, loadPropertyData, showToast]);
+  }, [session?.user?.id, isRefreshing, isOffline, loadBase, selectedPropertyId, loadPropertyData, showToast]);
 
   const handleTouchStart = (e) => {
     if (isRefreshing || calSwipeRef.current.active || earningSwipeRef.current.active) return;
@@ -959,11 +1117,6 @@ export default function App() {
       return prev;
     });
   }, [units]);
-
-  const currentProperty = useMemo(
-    () => properties.find((p) => p.id === selectedPropertyId) || null,
-    [properties, selectedPropertyId]
-  );
 
   const currentMember = useMemo(
     () => memberships.find((m) => m.property_id === selectedPropertyId) || null,
@@ -1321,6 +1474,7 @@ export default function App() {
 
       if (refundAmount > 0) {
         const currentTodayIso = getLocalTodayIso();
+        const clientMutationId = createMutationId();
         const { data: refundLedger, error: refundLedgerErr } = await supabase
           .from('ledger_entries')
           .insert({
@@ -1332,6 +1486,7 @@ export default function App() {
             amount: refundAmount,
             entry_date: currentTodayIso,
             notes: `Refund cancel - ${guestName.trim()}`,
+            client_mutation_id: clientMutationId,
             created_by: session.user.id,
           })
           .select()
@@ -1837,6 +1992,9 @@ export default function App() {
   }, [filteredLedger, historyVisibleCount]);
 
   const openEditEntryModal = (entry) => {
+    if (entry._sync_status === 'pending') {
+      return showToast('Transaksi Pending Sync belum bisa diedit. Gunakan tombol Buang lalu catat ulang.', 'error');
+    }
     if (entry.created_by !== session?.user?.id) {
       return showToast('Hanya pembuat transaksi yang bisa mengedit.', 'error');
     }
@@ -1891,7 +2049,40 @@ export default function App() {
     }
   };
 
+  const handleDiscardPendingEntry = async (entry) => {
+    if (!entry || entry._sync_status !== 'pending') return;
+    if (syncingQueue) {
+      return showToast('Sedang proses sinkronisasi. Tunggu sebentar lalu coba lagi.', 'error');
+    }
+    const ok = window.confirm(
+      `Buang transaksi Pending Sync "${entry.notes || entry.category || entry.entry_type}" (${formatRupiah(entry.amount)}) dari antrean lokal?`
+    );
+    if (!ok) return;
+
+    try {
+      await discardPendingLedgerEntry({
+        id: entry.id,
+        clientMutationId: entry.client_mutation_id,
+      });
+      if (currentProperty?.id) {
+        const merged = await getCachedLedger(currentProperty.id);
+        setLedger(merged);
+        await refreshPendingQueueCount(currentProperty.id);
+      } else {
+        setLedger((prev) => prev.filter((item) => item.id !== entry.id));
+        await refreshPendingQueueCount();
+      }
+      showToast('Transaksi Pending Sync berhasil dibuang.');
+    } catch (err) {
+      showToast(`Gagal membuang transaksi lokal: ${err.message}`, 'error');
+    }
+  };
+
   const handleDeleteLedgerEntry = async (entry) => {
+    if (entry._sync_status === 'pending') {
+      await handleDiscardPendingEntry(entry);
+      return;
+    }
     if (!session?.user?.id || entry.created_by !== session.user.id) {
       return showToast('Hanya pembuat transaksi yang bisa menghapus.', 'error');
     }
@@ -2209,7 +2400,7 @@ export default function App() {
       setPropName('');
       showToast('Properti berhasil dibuat.');
       await loadBase(session.user.id);
-      setSelectedPropertyId(data.id);
+      selectProperty(data.id);
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -2252,6 +2443,9 @@ export default function App() {
     try {
       const { error } = await supabase.from('properties').delete().eq('id', prop.id);
       if (error) throw error;
+      if (prop.id === selectedPropertyId) {
+        writeSavedPropertyId('');
+      }
       showToast(`Properti "${prop.name}" dihapus.`);
       await loadBase(session.user.id);
     } catch (err) {
@@ -2422,6 +2616,7 @@ export default function App() {
       if (error) throw error;
 
       if (initialPaid > 0) {
+        const rentMutationId = createMutationId();
         const { data: rentLedger } = await supabase
           .from('ledger_entries')
           .insert({
@@ -2434,6 +2629,7 @@ export default function App() {
             entry_date: bookingForm.checkIn,
             period_month: isKostProperty ? `${bookingForm.checkIn.slice(0, 7)}-01` : null,
             notes: `${scheme === 'installment' ? 'DP' : 'Sewa'} ${bookingForm.guestName.trim()}`,
+            client_mutation_id: rentMutationId,
             created_by: session.user.id,
           })
           .select()
@@ -2464,6 +2660,7 @@ export default function App() {
       }
 
       if (deposit > 0 && bookingForm.recordInitialCash) {
+        const depMutationId = createMutationId();
         const { data: depLedger } = await supabase
           .from('ledger_entries')
           .insert({
@@ -2475,6 +2672,7 @@ export default function App() {
             amount: deposit,
             entry_date: bookingForm.checkIn,
             notes: `Deposit ${bookingForm.guestName.trim()}`,
+            client_mutation_id: depMutationId,
             created_by: session.user.id,
           })
           .select()
@@ -2531,27 +2729,67 @@ export default function App() {
     }
   };
 
+  const submitHybridLedgerExpense = async (payload, successOnlineMsg, successOfflineMsg) => {
+    const queueOffline = async () => {
+      await enqueueLedgerInsert(payload);
+      const merged = await getCachedLedger(currentProperty.id);
+      setLedger(merged);
+      await refreshPendingQueueCount(currentProperty.id);
+      showToast(successOfflineMsg);
+    };
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      await queueOffline();
+      return;
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('ledger_entries')
+        .upsert(payload, { onConflict: 'client_mutation_id' })
+        .select()
+        .single();
+      if (error) throw error;
+
+      const updatedRows = [data, ...ledger.filter((r) => r.id !== data.id)];
+      await cacheLedgerSnapshot(currentProperty.id, updatedRows);
+      const merged = await getCachedLedger(currentProperty.id);
+      setLedger(merged);
+      showToast(successOnlineMsg);
+    } catch (err) {
+      if (isNetworkFailure(err)) {
+        await queueOffline();
+        return;
+      }
+      throw err;
+    }
+  };
+
   const handleStaffExpense = async (e) => {
     e.preventDefault();
     const amount = parseDigitsToNumber(staffExpForm.amount);
     if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
     const currentTodayIso = getLocalTodayIso();
+    const payload = {
+      property_id: currentProperty.id,
+      budget_id: activeStaffBudget?.id || null,
+      entry_type: 'expense',
+      category: staffExpForm.category,
+      amount,
+      entry_date: currentTodayIso,
+      notes: staffExpForm.notes.trim(),
+      client_mutation_id: createMutationId(),
+      created_by: session.user.id,
+    };
+
     try {
-      const { error } = await supabase.from('ledger_entries').insert({
-        property_id: currentProperty.id,
-        budget_id: activeStaffBudget?.id || null,
-        entry_type: 'expense',
-        category: staffExpForm.category,
-        amount,
-        entry_date: currentTodayIso,
-        notes: staffExpForm.notes.trim(),
-        created_by: session.user.id,
-      });
-      if (error) throw error;
+      await submitHybridLedgerExpense(
+        payload,
+        'Pengeluaran tercatat.',
+        'Offline: pengeluaran disimpan lokal & menunggu sync.'
+      );
       setStaffExpForm((prev) => ({ ...prev, amount: '', notes: '' }));
       setShowQuickModal(false);
-      showToast('Pengeluaran tercatat.');
-      loadPropertyData(currentProperty.id);
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -2561,22 +2799,26 @@ export default function App() {
     e.preventDefault();
     const amount = parseDigitsToNumber(opExpForm.amount);
     if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
+    const payload = {
+      property_id: currentProperty.id,
+      unit_id: isKostProperty && opExpForm.unitId ? opExpForm.unitId : null,
+      entry_type: 'expense',
+      category: opExpForm.category,
+      amount,
+      entry_date: opExpForm.date,
+      notes: opExpForm.notes.trim(),
+      client_mutation_id: createMutationId(),
+      created_by: session.user.id,
+    };
+
     try {
-      const { error } = await supabase.from('ledger_entries').insert({
-        property_id: currentProperty.id,
-        unit_id: isKostProperty && opExpForm.unitId ? opExpForm.unitId : null,
-        entry_type: 'expense',
-        category: opExpForm.category,
-        amount,
-        entry_date: opExpForm.date,
-        notes: opExpForm.notes.trim(),
-        created_by: session.user.id,
-      });
-      if (error) throw error;
+      await submitHybridLedgerExpense(
+        payload,
+        'Pengeluaran operasional tercatat.',
+        'Offline: pengeluaran operasional disimpan lokal & menunggu sync.'
+      );
       setOpExpForm((prev) => ({ ...prev, amount: '', unitId: '', notes: '' }));
       setShowQuickModal(false);
-      showToast('Pengeluaran operasional tercatat.');
-      loadPropertyData(currentProperty.id);
     } catch (err) {
       showToast(`Gagal mencatat pengeluaran: ${err.message}`, 'error');
     }
@@ -2594,7 +2836,7 @@ export default function App() {
         .filter(Boolean)
         .join(' • ');
 
-      const { error } = await supabase.from('ledger_entries').insert({
+      const payload = {
         property_id: currentProperty.id,
         entry_type: 'expense',
         category: 'gaji',
@@ -2602,13 +2844,17 @@ export default function App() {
         entry_date: salaryForm.date,
         period_month: salaryForm.date ? `${salaryForm.date.slice(0, 7)}-01` : null,
         notes: combinedNotes,
+        client_mutation_id: createMutationId(),
         created_by: session.user.id,
-      });
-      if (error) throw error;
+      };
+
+      await submitHybridLedgerExpense(
+        payload,
+        'Pembayaran gaji staff tercatat.',
+        'Offline: gaji disimpan lokal & menunggu sync.'
+      );
       setSalaryForm((prev) => ({ ...prev, amount: '', notes: '' }));
       setShowQuickModal(false);
-      showToast('Pembayaran gaji staff tercatat.');
-      loadPropertyData(currentProperty.id);
     } catch (err) {
       showToast(`Gagal mencatat gaji: ${err.message}`, 'error');
     }
@@ -3355,8 +3601,13 @@ export default function App() {
                       className="py-1.5 first:pt-0.5 last:pb-0 flex items-center justify-between gap-2 text-[12px]"
                     >
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-800 truncate">
-                          {e.notes || group.theme.label}
+                        <div className="font-semibold text-slate-800 truncate flex items-center gap-1.5">
+                          <span className="truncate">{e.notes || group.theme.label}</span>
+                          {e._sync_status === 'pending' && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold shrink-0">
+                              Pending Sync
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-500 truncate">
                           {formatDate(e.entry_date)} • {getMemberLabel(e.created_by)}
@@ -3670,6 +3921,7 @@ export default function App() {
                   const isIncome = e.entry_type === 'rent_in' || e.entry_type === 'deposit_in';
                   const categoryLabel = e.category || e.entry_type;
                   const isCreator = e.created_by === session.user.id;
+                  const isPending = e._sync_status === 'pending';
                   const expired = isOlderThanOneMonth(e);
                   const editedText = getEditedLabel(e);
 
@@ -3677,7 +3929,7 @@ export default function App() {
                     <li key={e.id} className="py-3.5 space-y-1.5">
                       <div className="flex items-start justify-between gap-2.5">
                         <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span
                               className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full border shrink-0 ${getCategoryBadgeStyle(
                                 categoryLabel,
@@ -3686,6 +3938,11 @@ export default function App() {
                             >
                               {categoryLabel}
                             </span>
+                            {isPending && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                                Pending Sync
+                              </span>
+                            )}
                             <span className="text-xs text-slate-400 truncate">
                               {formatDate(e.entry_date)}
                             </span>
@@ -3712,30 +3969,43 @@ export default function App() {
                           {editedText && <span className="text-amber-700"> • {editedText}</span>}
                         </div>
 
-                        {isCreator && (
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => openEditEntryModal(e)}
-                              className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
-                              title="Edit transaksi"
-                            >
-                              <Icons.Edit size={15} />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={expired}
-                              onClick={() => handleDeleteLedgerEntry(e)}
-                              className="p-2 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed"
-                              title={
-                                expired
-                                  ? 'Tutup buku (> 1 bulan), tidak bisa dihapus'
-                                  : 'Hapus transaksi'
-                              }
-                            >
-                              <Icons.Trash2 size={15} />
-                            </button>
-                          </div>
+                        {isPending ? (
+                          <button
+                            type="button"
+                            disabled={syncingQueue}
+                            onClick={() => handleDiscardPendingEntry(e)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200/70 text-[11px] font-bold disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                            title="Buang transaksi Pending Sync dari antrean lokal"
+                          >
+                            <Icons.Trash2 size={13} />
+                            <span>Buang</span>
+                          </button>
+                        ) : (
+                          isCreator && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openEditEntryModal(e)}
+                                className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+                                title="Edit transaksi"
+                              >
+                                <Icons.Edit size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={expired}
+                                onClick={() => handleDeleteLedgerEntry(e)}
+                                className="p-2 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                                title={
+                                  expired
+                                    ? 'Tutup buku (> 1 bulan), tidak bisa dihapus'
+                                    : 'Hapus transaksi'
+                                }
+                              >
+                                <Icons.Trash2 size={15} />
+                              </button>
+                            </div>
+                          )
                         )}
                       </div>
                     </li>
@@ -3943,8 +4213,17 @@ export default function App() {
                   Nginep
                 </h1>
                 <div className="flex items-center gap-1.5 text-xs text-slate-500 truncate">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-                  <span className="truncate">{roleLabel}</span>
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isOffline ? 'bg-amber-500' : 'bg-emerald-500'
+                    }`}
+                  />
+                  <span className="truncate">{isOffline ? 'OFFLINE' : roleLabel}</span>
+                  {pendingSyncCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
+                      {syncingQueue ? 'Sync...' : `${pendingSyncCount} sync`}
+                    </span>
+                  )}
                   <span className="text-slate-300">•</span>
                   <span className="text-slate-400">v{APP_VERSION}</span>
                 </div>
@@ -3956,12 +4235,12 @@ export default function App() {
                 type="button"
                 onClick={handleManualRefresh}
                 disabled={isRefreshing}
-                title="Muat ulang data"
+                title="Muat ulang data / sync"
                 className="p-2.5 rounded-full text-slate-600 hover:bg-slate-100 disabled:opacity-50"
               >
                 <Icons.RefreshCw
                   size={18}
-                  className={isRefreshing ? 'animate-spin text-amber-600' : ''}
+                  className={isRefreshing || syncingQueue ? 'animate-spin text-amber-600' : ''}
                 />
               </button>
               <button
@@ -4063,7 +4342,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setAccountPageOpen(false);
-                      setSelectedPropertyId(p.id);
+                      selectProperty(p.id);
                     }}
                     className={`px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition ${
                       active
@@ -4160,6 +4439,50 @@ export default function App() {
                     ? 'Lepas untuk refresh'
                     : 'Tarik ke bawah untuk refresh'}
               </span>
+            </div>
+          )}
+
+          {conflictQueueItems.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
+              <div className="text-[13px] font-bold text-amber-900">
+                {conflictQueueItems.length} transaksi gagal sync (conflict)
+              </div>
+              <ul className="space-y-2">
+                {conflictQueueItems.map((item) => (
+                  <li
+                    key={item.queue_id}
+                    className="bg-white rounded-xl border border-amber-200/80 p-2.5 flex items-center justify-between gap-2 text-[12px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 truncate">
+                        {item.payload?.notes || item.payload?.category || 'Transaksi'} •{' '}
+                        {formatRupiah(item.payload?.amount || 0)}
+                      </div>
+                      <div className="text-rose-700 truncate">
+                        {item.last_error || 'Konflik sinkronisasi'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={syncingQueue}
+                        onClick={() => handleRetryConflictItem(item)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white font-bold disabled:opacity-40"
+                      >
+                        Retry
+                      </button>
+                      <button
+                        type="button"
+                        disabled={syncingQueue}
+                        onClick={() => handleDiscardConflictItem(item)}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold disabled:opacity-40"
+                      >
+                        Buang
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 
@@ -4296,7 +4619,7 @@ export default function App() {
                               {!isSelected && (
                                 <button
                                   type="button"
-                                  onClick={() => setSelectedPropertyId(p.id)}
+                                  onClick={() => selectProperty(p.id)}
                                   className="text-[13px] font-semibold text-amber-700 hover:text-amber-800 hover:underline px-1"
                                 >
                                   Aktifkan
