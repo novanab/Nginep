@@ -3,14 +3,29 @@ import { EXPENSE_CATEGORIES, LEDGER_CATEGORIES, formatThousandsId } from '../../
 
 const LOCKED_EDIT_CATEGORIES = new Set(['sewa', 'gaji']);
 
-export default function LedgerEntryEditModal({ entry, onClose, form, setForm, onSubmit, saving }) {
+export default function LedgerEntryEditModal({
+  entry,
+  onClose,
+  form,
+  setForm,
+  onSubmit,
+  saving,
+  isPropertyFrozen = false,
+}) {
   if (!entry) return null;
 
   const originalCategory = String(entry.category || '').toLowerCase();
   const isCategoryLocked = LOCKED_EDIT_CATEGORIES.has(originalCategory);
+  const isFormDisabled = saving || isPropertyFrozen;
   const options = isCategoryLocked
     ? LEDGER_CATEGORIES.filter((c) => c.value === originalCategory)
     : EXPENSE_CATEGORIES;
+
+  const handleFormSubmit = (e) => {
+    e.preventDefault();
+    if (isPropertyFrozen) return;
+    onSubmit(e);
+  };
 
   return (
     <div
@@ -18,7 +33,7 @@ export default function LedgerEntryEditModal({ entry, onClose, form, setForm, on
       onClick={onClose}
     >
       <form
-        onSubmit={onSubmit}
+        onSubmit={handleFormSubmit}
         className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 p-4 space-y-3 safe-bottom"
         onClick={(e) => e.stopPropagation()}
       >
@@ -26,9 +41,11 @@ export default function LedgerEntryEditModal({ entry, onClose, form, setForm, on
           <div>
             <h3 className="text-[15px] font-bold text-slate-900">Edit Transaksi</h3>
             <p className="text-xs text-slate-500">
-              {isCategoryLocked
-                ? `Kategori ${originalCategory} dikunci agar tidak tercampur dengan kas lain`
-                : 'Perubahan akan mencantumkan jejak waktu edit'}
+              {isPropertyFrozen
+                ? 'Unit sedang dibekukan (nonaktif). Perubahan transaksi dikunci.'
+                : isCategoryLocked
+                  ? `Kategori ${originalCategory} dikunci agar tidak tercampur dengan kas lain`
+                  : 'Perubahan akan mencantumkan jejak waktu edit'}
             </p>
           </div>
           <button
@@ -43,6 +60,7 @@ export default function LedgerEntryEditModal({ entry, onClose, form, setForm, on
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <input
             required
+            disabled={isFormDisabled}
             type="text"
             inputMode="numeric"
             value={form.amount}
@@ -50,20 +68,21 @@ export default function LedgerEntryEditModal({ entry, onClose, form, setForm, on
               setForm((prev) => ({ ...prev, amount: formatThousandsId(e.target.value) }))
             }
             placeholder="Nominal (Rp)"
-            className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px] tabular-nums"
+            className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px] tabular-nums disabled:opacity-60 disabled:cursor-not-allowed"
           />
           <input
             required
+            disabled={isFormDisabled}
             type="date"
             value={form.date}
             onChange={(e) => setForm((prev) => ({ ...prev, date: e.target.value }))}
-            className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
+            className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px] disabled:opacity-60 disabled:cursor-not-allowed"
           />
         </div>
 
         <select
           value={form.category}
-          disabled={isCategoryLocked}
+          disabled={isCategoryLocked || isFormDisabled}
           onChange={(e) => setForm((prev) => ({ ...prev, category: e.target.value }))}
           className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px] disabled:opacity-60 disabled:cursor-not-allowed"
         >
@@ -75,10 +94,11 @@ export default function LedgerEntryEditModal({ entry, onClose, form, setForm, on
         </select>
 
         <input
+          disabled={isFormDisabled}
           value={form.notes}
           onChange={(e) => setForm((prev) => ({ ...prev, notes: e.target.value }))}
           placeholder="Catatan transaksi"
-          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
+          className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px] disabled:opacity-60 disabled:cursor-not-allowed"
         />
 
         <div className="flex items-center gap-2 pt-1">
@@ -87,14 +107,14 @@ export default function LedgerEntryEditModal({ entry, onClose, form, setForm, on
             onClick={onClose}
             className="flex-1 py-3 rounded-xl border border-slate-200 text-[14px] font-bold text-slate-700"
           >
-            Batal
+            Tutup
           </button>
           <button
             type="submit"
-            disabled={saving}
-            className="flex-1 py-3 rounded-xl bg-slate-900 text-white text-[14px] font-bold disabled:opacity-60"
+            disabled={isFormDisabled}
+            className="flex-1 py-3 rounded-xl bg-slate-900 text-white text-[14px] font-bold disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            {saving ? 'Menyimpan...' : 'Simpan'}
+            {isPropertyFrozen ? 'Terkunci' : saving ? 'Menyimpan...' : 'Simpan'}
           </button>
         </div>
       </form>

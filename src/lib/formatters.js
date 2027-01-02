@@ -91,6 +91,74 @@ export const getEditedLabel = (entry) => {
   return `Diedit ${formatDateTimeId(entry.updated_at)}`;
 };
 
+export const getCategoryBadgeStyle = (category, isIncome) => {
+  if (isIncome) return 'bg-emerald-50 text-emerald-700 border-emerald-200/70';
+  if (category === 'gaji') return 'bg-amber-50 text-amber-800 border-amber-200/70';
+  return 'bg-rose-50 text-rose-700 border-rose-200/70';
+};
+
+export const getCategoryCardTheme = (category, isIncome) => {
+  const key = String(category || '').toLowerCase();
+  if (isIncome || key === 'sewa' || key === 'deposit') {
+    return {
+      cardBg: 'bg-emerald-50/45 border-emerald-200/70',
+      badge: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+      dot: 'bg-emerald-500',
+      bar: 'bg-emerald-500',
+      amount: 'text-emerald-700',
+      label: key === 'sewa' ? 'Sewa' : key === 'deposit' ? 'Deposit' : 'Pemasukan',
+    };
+  }
+  if (key === 'deposit_refund') {
+    return {
+      cardBg: 'bg-amber-50/55 border-amber-200/70',
+      badge: 'bg-amber-100 text-amber-800 border-amber-200',
+      dot: 'bg-amber-500',
+      bar: 'bg-amber-500',
+      amount: 'text-amber-700',
+      label: 'Refund Deposit',
+    };
+  }
+  if (key === 'gaji') {
+    return {
+      cardBg: 'bg-amber-50/55 border-amber-200/70',
+      badge: 'bg-amber-100 text-amber-800 border-amber-200',
+      dot: 'bg-amber-500',
+      bar: 'bg-amber-500',
+      amount: 'text-amber-700',
+      label: 'Gaji',
+    };
+  }
+  if (key === 'listrik' || key === 'air' || key === 'internet') {
+    return {
+      cardBg: 'bg-sky-50/55 border-sky-200/70',
+      badge: 'bg-sky-100 text-sky-800 border-sky-200',
+      dot: 'bg-sky-500',
+      bar: 'bg-sky-500',
+      amount: 'text-sky-700',
+      label: key.charAt(0).toUpperCase() + key.slice(1),
+    };
+  }
+  if (key === 'laundry' || key === 'cleaning' || key === 'maintenance' || key === 'snack') {
+    return {
+      cardBg: 'bg-violet-50/55 border-violet-200/70',
+      badge: 'bg-violet-100 text-violet-800 border-violet-200',
+      dot: 'bg-violet-500',
+      bar: 'bg-violet-500',
+      amount: 'text-violet-700',
+      label: key.charAt(0).toUpperCase() + key.slice(1),
+    };
+  }
+  return {
+    cardBg: 'bg-rose-50/45 border-rose-200/70',
+    badge: 'bg-rose-100 text-rose-800 border-rose-200',
+    dot: 'bg-rose-500',
+    bar: 'bg-rose-500',
+    amount: 'text-rose-700',
+    label: key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Lainnya',
+  };
+};
+
 export const getBookingBarStyle = (status) => {
   if (status === 'checked_in') {
     return {

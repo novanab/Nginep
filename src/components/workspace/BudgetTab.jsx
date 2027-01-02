@@ -14,6 +14,7 @@ function formatMonthGroupLabel(monthKey) {
 
 export default function BudgetTab({
   canManageBudget,
+  isPropertyFrozen = false,
   isOffline = false,
   displayMoney,
   staffTopUpSummary,
@@ -42,6 +43,8 @@ export default function BudgetTab({
     notes: '',
   });
   const [savingEdit, setSavingEdit] = useState(false);
+
+  const canMutateBudget = canManageBudget && !isPropertyFrozen;
 
   const now = new Date();
   const currentYear = String(now.getFullYear());
@@ -84,6 +87,7 @@ export default function BudgetTab({
   const remainingCount = Math.max(0, periodFilteredHistory.length - visibleHistoryRows.length);
 
   const startEdit = (b) => {
+    if (!canMutateBudget) return;
     setExpandedRowId(b.id);
     setEditingRowId(b.id);
     setEditPatch({
@@ -94,6 +98,7 @@ export default function BudgetTab({
   };
 
   const handleSaveEdit = async (b) => {
+    if (!canMutateBudget) return;
     setSavingEdit(true);
     try {
       await onEditTopUp(b, editPatch);
@@ -105,6 +110,12 @@ export default function BudgetTab({
 
   return (
     <div className="space-y-4">
+      {isPropertyFrozen && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-900 font-semibold">
+          Unit dibekukan — top-up baru, edit, dan hapus petty cash dikunci.
+        </div>
+      )}
+
       <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-lg space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div>
@@ -113,7 +124,7 @@ export default function BudgetTab({
               {displayMoney(staffTopUpSummary?.grandCashOnHand || 0)}
             </div>
           </div>
-          {canManageBudget && (
+          {canMutateBudget && (
             <button
               type="button"
               onClick={() => setShowTopUpForm((v) => !v)}
@@ -143,7 +154,7 @@ export default function BudgetTab({
         </div>
       </div>
 
-      {canManageBudget && showTopUpForm && (
+      {canMutateBudget && showTopUpForm && (
         <form
           onSubmit={onSubmitTopUp}
           className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3"
@@ -260,7 +271,7 @@ export default function BudgetTab({
                       >
                         {isSelected ? 'Tutup' : 'Riwayat'}
                       </button>
-                      {canManageBudget && (
+                      {canMutateBudget && (
                         <button
                           type="button"
                           onClick={() => onOpenTopUpForMember(row.userId)}
@@ -365,7 +376,7 @@ export default function BudgetTab({
                 <ul className="divide-y divide-slate-100 px-3.5">
                   {group.items.map((b) => {
                     const isExpanded = expandedRowId === b.id;
-                    const isEditing = editingRowId === b.id;
+                    const isEditing = canMutateBudget && editingRowId === b.id;
                     return (
                       <li key={b.id} className="py-2.5 space-y-2">
                         <button
@@ -403,7 +414,7 @@ export default function BudgetTab({
                               <span className="font-semibold text-slate-800">Catatan: </span>
                               {b.notes || 'Tidak ada catatan'}
                             </div>
-                            {canManageBudget && (
+                            {canMutateBudget ? (
                               <div className="flex items-center justify-end gap-1.5 pt-1 border-t border-slate-200/70">
                                 <button
                                   type="button"
@@ -422,6 +433,12 @@ export default function BudgetTab({
                                   <span>Hapus</span>
                                 </button>
                               </div>
+                            ) : (
+                              isPropertyFrozen && (
+                                <div className="text-[11px] font-semibold text-amber-800 pt-1 border-t border-slate-200/70">
+                                  Unit dibekukan — edit & hapus dikunci.
+                                </div>
+                              )
                             )}
                           </div>
                         )}

@@ -1,68 +1,48 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './lib/supabase';
-import {
-  cacheLedgerSnapshot,
-  createMutationId,
-  discardConflictLedgerEntry,
-  discardPendingLedgerEntry,
-  enqueueLedgerInsert,
-  flushLedgerQueue,
-  getCachedLedger,
-  getConflictQueueItems,
-  getPendingQueueItems,
-  retryConflictLedgerEntry,
-} from './lib/offlineSync';
+import { useAuthAndRecovery } from './hooks/useAuthAndRecovery';
+import { useTeamAndAccount } from './hooks/useTeamAndAccount';
+import { useBookingsManager } from './hooks/useBookingsManager';
+import { useLedgerAndBudget } from './hooks/useLedgerAndBudget';
+import { usePropertyData } from './hooks/usePropertyData';
 import { Icons } from './components/Icons';
 import {
   buildCalendarMonthMeta,
   diffNights,
   formatDate,
   formatRupiah,
-  getEditedLabel,
+  getCategoryCardTheme,
   getYearMonthKey,
-  isOlderThanOneMonth,
 } from './lib/formatters';
 import {
   formatThousandsId,
-  LEDGER_CATEGORY_VALUES,
   parseDigitsToNumber,
 } from './lib/moneyInput';
-import MonthGridPanel from './components/schedule/MonthGridPanel';
+import AuthScreen from './components/auth/AuthScreen';
+import ScheduleTab from './components/schedule/ScheduleTab';
 import AirbnbDateRangePicker from './components/schedule/AirbnbDateRangePicker';
 import QuickActionModal from './components/modals/QuickActionModal';
+import CheckoutDepositModal from './components/modals/CheckoutDepositModal';
 import BookingEditModal from './components/modals/BookingEditModal';
 import BookingPaymentModal from './components/modals/BookingPaymentModal';
 import LedgerEntryEditModal from './components/modals/LedgerEntryEditModal';
+import GuestListModal from './components/modals/GuestListModal';
+import OverviewTab from './components/workspace/OverviewTab';
 import BudgetTab from './components/workspace/BudgetTab';
 import StaffOverviewTab from './components/workspace/StaffOverviewTab';
+import HistoryTab from './components/workspace/HistoryTab';
 import AccountProfilePage from './components/workspace/AccountProfilePage';
+import UnitsManageTab from './components/workspace/UnitsManageTab';
+import TeamManageTab from './components/workspace/TeamManageTab';
+import SyncConflictBanner from './components/workspace/SyncConflictBanner';
 import UpdateBanner from './components/UpdateBanner';
 
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
 const DEFAULT_CHECK_IN_HOUR = 14;
 const DEFAULT_CHECK_OUT_HOUR = 12;
-const LOCKED_EDIT_CATEGORIES = new Set(['sewa', 'gaji']);
 const HIDE_AMOUNTS_STORAGE_KEY = 'catat_homestay_hide_amounts';
 const SELECTED_PROPERTY_STORAGE_KEY = 'catat_homestay_selected_property_id';
-
-function readSavedPropertyId() {
-  try {
-    return localStorage.getItem(SELECTED_PROPERTY_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
-}
-
-function writeSavedPropertyId(propertyId) {
-  try {
-    if (propertyId) {
-      localStorage.setItem(SELECTED_PROPERTY_STORAGE_KEY, propertyId);
-    } else {
-      localStorage.removeItem(SELECTED_PROPERTY_STORAGE_KEY);
-    }
-  } catch {}
-}
 
 function getLocalTodayIso() {
   const now = new Date();
@@ -88,95 +68,6 @@ function getDayGroupLabel(dateStr, todayIso) {
   return formatDate(dateStr);
 }
 
-function getCategoryBadgeStyle(category, isIncome) {
-  if (isIncome) return 'bg-emerald-50 text-emerald-700 border-emerald-200/70';
-  if (category === 'gaji') return 'bg-amber-50 text-amber-800 border-amber-200/70';
-  return 'bg-rose-50 text-rose-700 border-rose-200/70';
-}
-
-function getRoleBadgeStyle(role) {
-  const r = String(role || '').toLowerCase();
-  if (r === 'owner') return 'bg-slate-900 text-white border-slate-900';
-  if (r === 'manager') return 'bg-amber-100 text-amber-800 border-amber-200';
-  return 'bg-sky-50 text-sky-700 border-sky-200';
-}
-
-function getCategoryCardTheme(category, isIncome) {
-  const key = String(category || '').toLowerCase();
-  if (isIncome || key === 'sewa' || key === 'deposit') {
-    return {
-      cardBg: 'bg-emerald-50/45 border-emerald-200/70',
-      badge: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-      dot: 'bg-emerald-500',
-      bar: 'bg-emerald-500',
-      amount: 'text-emerald-700',
-      label: key === 'sewa' ? 'Sewa' : key === 'deposit' ? 'Deposit' : 'Pemasukan',
-    };
-  }
-  if (key === 'deposit_refund') {
-    return {
-      cardBg: 'bg-amber-50/55 border-amber-200/70',
-      badge: 'bg-amber-100 text-amber-800 border-amber-200',
-      dot: 'bg-amber-500',
-      bar: 'bg-amber-500',
-      amount: 'text-amber-700',
-      label: 'Refund Deposit',
-    };
-  }
-  if (key === 'gaji') {
-    return {
-      cardBg: 'bg-amber-50/55 border-amber-200/70',
-      badge: 'bg-amber-100 text-amber-800 border-amber-200',
-      dot: 'bg-amber-500',
-      bar: 'bg-amber-500',
-      amount: 'text-amber-700',
-      label: 'Gaji',
-    };
-  }
-  if (key === 'listrik' || key === 'air' || key === 'internet') {
-    return {
-      cardBg: 'bg-sky-50/55 border-sky-200/70',
-      badge: 'bg-sky-100 text-sky-800 border-sky-200',
-      dot: 'bg-sky-500',
-      bar: 'bg-sky-500',
-      amount: 'text-sky-700',
-      label: key.charAt(0).toUpperCase() + key.slice(1),
-    };
-  }
-  if (key === 'laundry' || key === 'cleaning' || key === 'maintenance' || key === 'snack') {
-    return {
-      cardBg: 'bg-violet-50/55 border-violet-200/70',
-      badge: 'bg-violet-100 text-violet-800 border-violet-200',
-      dot: 'bg-violet-500',
-      bar: 'bg-violet-500',
-      amount: 'text-violet-700',
-      label: key.charAt(0).toUpperCase() + key.slice(1),
-    };
-  }
-  return {
-    cardBg: 'bg-rose-50/45 border-rose-200/70',
-    badge: 'bg-rose-100 text-rose-800 border-rose-200',
-    dot: 'bg-rose-500',
-    bar: 'bg-rose-500',
-    amount: 'text-rose-700',
-    label: key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Lainnya',
-  };
-}
-
-function addDaysIso(dateStr, days) {
-  if (!dateStr) return null;
-  const d = new Date(`${dateStr}T00:00:00`);
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-function hasRecoveryUrlHint() {
-  if (typeof window === 'undefined') return false;
-  const hash = window.location.hash || '';
-  const search = window.location.search || '';
-  return hash.includes('type=recovery') || search.includes('type=recovery');
-}
-
 function formatCompactRp(n) {
   const num = Number(n || 0);
   const abs = Math.abs(num);
@@ -187,29 +78,7 @@ function formatCompactRp(n) {
   return `${sign}${abs}`;
 }
 
-function isNetworkFailure(err) {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
-  const msg = String(err?.message || err || '').toLowerCase();
-  return (
-    msg.includes('failed to fetch') ||
-    msg.includes('networkerror') ||
-    msg.includes('load failed') ||
-    msg.includes('offline') ||
-    msg.includes('timeout')
-  );
-}
-
 export default function App() {
-  const [session, setSession] = useState(null);
-  const [authReady, setAuthReady] = useState(false);
-
-  const [authMode, setAuthMode] = useState('login');
-  const [isRecoveryMode, setIsRecoveryMode] = useState(() => hasRecoveryUrlHint());
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [recoveryPassword, setRecoveryPassword] = useState('');
-  const [recoveryConfirmPassword, setRecoveryConfirmPassword] = useState('');
-  const [authBusy, setAuthBusy] = useState(false);
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
   const manageMenuRef = useRef(null);
@@ -217,13 +86,11 @@ export default function App() {
   const mainScrollRef = useRef(null);
   const touchStartYRef = useRef(null);
   const autoFilledTotalRef = useRef('');
+  const setAccountEmailRef = useRef(() => {});
 
   const [isOffline, setIsOffline] = useState(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
-  const [pendingSyncCount, setPendingSyncCount] = useState(0);
-  const [conflictQueueItems, setConflictQueueItems] = useState([]);
-  const [syncingQueue, setSyncingQueue] = useState(false);
 
   const earningContainerRef = useRef(null);
   const earningTrackRef = useRef(null);
@@ -267,8 +134,6 @@ export default function App() {
   const [hasPendingUpdate, setHasPendingUpdate] = useState(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [datePickerTarget, setDatePickerTarget] = useState('create');
-  const [pullDistance, setPullDistance] = useState(0);
-  const [isRefreshing, setIsRefreshing] = useState(false);
   const [showTopUpForm, setShowTopUpForm] = useState(false);
   const [topUpHistoryFilter, setTopUpHistoryFilter] = useState('all');
   const [revenueChartOffset, setRevenueChartOffset] = useState(0);
@@ -284,56 +149,8 @@ export default function App() {
   const [calendarMonthOffset, setCalendarMonthOffset] = useState(0);
   const [calendarUnitFilter, setCalendarUnitFilter] = useState('all');
   const [selectedCalendarDate, setSelectedCalendarDate] = useState('');
-  const [editingBooking, setEditingBooking] = useState(null);
-  const [editBookingForm, setEditBookingForm] = useState({
-    guestName: '',
-    guestPhone: '',
-    checkIn: '',
-    checkOut: '',
-    status: 'confirmed',
-  });
-  const [savingBooking, setSavingBooking] = useState(false);
-  const [savingNewBooking, setSavingNewBooking] = useState(false);
 
-  const [checkoutDepositBooking, setCheckoutDepositBooking] = useState(null);
-  const [checkoutDepositForm, setCheckoutDepositForm] = useState({
-    action: 'full_refund',
-    refundAmount: '',
-    deductionAmount: '',
-    deductionCategory: 'maintenance',
-    notes: '',
-  });
-  const [savingCheckoutDeposit, setSavingCheckoutDeposit] = useState(false);
-
-  const [payingBooking, setPayingBooking] = useState(null);
-  const [paymentForm, setPaymentForm] = useState({
-    kind: 'rent',
-    amount: '',
-    paidAt: getLocalTodayIso(),
-    label: '',
-  });
-  const [savingPayment, setSavingPayment] = useState(false);
-
-  const [memberships, setMemberships] = useState([]);
-  const [propertyMembers, setPropertyMembers] = useState([]);
   const [profilesMap, setProfilesMap] = useState({});
-  const [properties, setProperties] = useState([]);
-  const [selectedPropertyId, setSelectedPropertyId] = useState(() => readSavedPropertyId());
-  const [units, setUnits] = useState([]);
-  const [bookings, setBookings] = useState([]);
-  const [bookingPayments, setBookingPayments] = useState([]);
-  const [ledger, setLedger] = useState([]);
-  const [budgets, setBudgets] = useState([]);
-  const [loading, setLoading] = useState(false);
-
-  const [editingEntry, setEditingEntry] = useState(null);
-  const [editEntryForm, setEditEntryForm] = useState({
-    amount: '',
-    category: 'lainnya',
-    date: '',
-    notes: '',
-  });
-  const [savingEntry, setSavingEntry] = useState(false);
 
   const [propName, setPropName] = useState('');
   const [propType, setPropType] = useState('kost');
@@ -347,69 +164,6 @@ export default function App() {
   const [editUnitName, setEditUnitName] = useState('');
   const [editUnitRate, setEditUnitRate] = useState('');
   const [editUnitBillingDay, setEditUnitBillingDay] = useState('1');
-
-  const [bookingForm, setBookingForm] = useState({
-    unitId: '',
-    guestName: '',
-    guestPhone: '',
-    checkIn: getLocalTodayIso(),
-    checkOut: '',
-    billingMonths: '1',
-    totalAmount: '',
-    depositAmount: '',
-    recordInitialCash: false,
-    channel: 'direct',
-    paymentScheme: 'cash_full',
-    initialPaidAmount: '',
-  });
-
-  const [staffExpForm, setStaffExpForm] = useState({
-    amount: '',
-    category: 'listrik',
-    notes: '',
-  });
-
-  const [opExpForm, setOpExpForm] = useState({
-    amount: '',
-    category: 'laundry',
-    date: getLocalTodayIso(),
-    unitId: '',
-    notes: '',
-  });
-
-  const [salaryForm, setSalaryForm] = useState({
-    staffId: '',
-    amount: '',
-    date: getLocalTodayIso(),
-    notes: '',
-  });
-
-  const [topUpForm, setTopUpForm] = useState({
-    staffId: '',
-    amount: '',
-    notes: '',
-    ignoreCarryover: false,
-  });
-
-  const [memberUserId, setMemberUserId] = useState('');
-  const [memberRole, setMemberRole] = useState('staff');
-  const [memberCanViewLedger, setMemberCanViewLedger] = useState(false);
-  const [memberCanManageLedger, setMemberCanManageLedger] = useState(false);
-  const [memberCanEditRates, setMemberCanEditRates] = useState(false);
-
-  const [profileFullName, setProfileFullName] = useState('');
-  const [profilePhone, setProfilePhone] = useState('');
-  const [accountEmail, setAccountEmail] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [savingEmail, setSavingEmail] = useState(false);
-  const [savingPassword, setSavingPassword] = useState(false);
-
-  const selectProperty = useCallback((propertyId) => {
-    setSelectedPropertyId(propertyId || '');
-    writeSavedPropertyId(propertyId || '');
-  }, []);
 
   const toggleHideAmounts = () => {
     setHideAmounts((prev) => {
@@ -437,18 +191,250 @@ export default function App() {
     toastTimerRef.current = setTimeout(() => setToast(null), 3500);
   }, []);
 
-  const refreshPendingQueueCount = useCallback(async (propertyId = '') => {
-    try {
-      const items = await getPendingQueueItems();
-      const filtered = propertyId
-        ? items.filter((i) => i.property_id === propertyId)
-        : items;
-      setPendingSyncCount(filtered.length);
-
-      const conflicts = await getConflictQueueItems(propertyId);
-      setConflictQueueItems(conflicts);
-    } catch {}
+  const handleSessionEmail = useCallback((nextEmail) => {
+    setAccountEmailRef.current?.(nextEmail);
   }, []);
+
+  const auth = useAuthAndRecovery({
+    onSessionEmail: handleSessionEmail,
+    showToast,
+  });
+
+  const { session, authReady } = auth;
+
+  const resetOnPropertySwitchRef = useRef(() => {});
+
+  const teamAccount = useTeamAndAccount({
+    session,
+    currentProperty: null,
+    propertyMembers: [],
+    profilesMap,
+    setProfilesMap,
+    loadPropertyData: async () => {},
+    showToast,
+  });
+
+  const {
+    setAccountEmail,
+    setProfileFullName,
+    setProfilePhone,
+    loadOwnProfile,
+    resetProfileState,
+  } = teamAccount;
+
+  useEffect(() => {
+    setAccountEmailRef.current = setAccountEmail;
+  }, [setAccountEmail]);
+
+  const propertyData = usePropertyData({
+    session,
+    isOffline,
+    selectedPropertyStorageKey: SELECTED_PROPERTY_STORAGE_KEY,
+    setProfilesMap,
+    setProfileFullName,
+    setProfilePhone,
+    resetProfileState,
+    setAccountPageOpen,
+    setManageMode,
+    onPropertySwitched: () => resetOnPropertySwitchRef.current(),
+    showToast,
+  });
+
+  const {
+    memberships,
+    propertyMembers,
+    properties,
+    selectedPropertyId,
+    selectProperty,
+    clearSavedPropertyId,
+    units,
+    bookings,
+    bookingPayments,
+    ledger,
+    setLedger,
+    budgets,
+    loading,
+    pendingSyncCount,
+    conflictQueueItems,
+    syncingQueue,
+    isRefreshing,
+    pullDistance,
+    setPullDistance,
+    loadBase,
+    loadPropertyData,
+    loadPropertyDataRef,
+    refreshPendingQueueCount,
+    handleRetryConflictItem,
+    handleDiscardConflictItem,
+    handleManualRefresh,
+  } = propertyData;
+
+  const currentProperty = useMemo(
+    () => properties.find((p) => p.id === selectedPropertyId) || null,
+    [properties, selectedPropertyId]
+  );
+
+  const isCurrentPropertyActive = currentProperty?.is_active !== false;
+  const isPropertyFrozen = Boolean(currentProperty) && !isCurrentPropertyActive;
+
+  const currentMember = useMemo(
+    () => memberships.find((m) => m.property_id === selectedPropertyId) || null,
+    [memberships, selectedPropertyId]
+  );
+
+  const isKostProperty = currentProperty?.business_type === 'kost';
+  const isOwner =
+    currentMember?.role === 'owner' ||
+    Boolean(session?.user?.id && currentProperty?.owner_user_id === session.user.id);
+  const isManager = !isOwner && currentMember?.role === 'manager';
+  const isStaff = !isOwner && !isManager && currentMember?.role === 'staff';
+  const canEditProperty = isOwner || isManager;
+  const canEditUnits = isOwner || (isManager && Boolean(currentMember?.can_edit_rates));
+  const canManageBudget =
+    isCurrentPropertyActive && (isOwner || (isManager && Boolean(currentMember?.can_manage_ledger)));
+  const canEditBookings = isCurrentPropertyActive && (isOwner || isManager);
+
+  const teamAccountBound = useTeamAndAccount({
+    session,
+    currentProperty,
+    propertyMembers,
+    profilesMap,
+    setProfilesMap,
+    loadPropertyData: (pid) => loadPropertyDataRef.current(pid),
+    showToast,
+  });
+
+  const { getMemberLabel, getMemberRole } = teamAccountBound;
+
+  const bookingsMgr = useBookingsManager({
+    session,
+    currentProperty,
+    isKostProperty,
+    canEditBookings,
+    units,
+    bookings,
+    bookingPayments,
+    ledger,
+    loadPropertyData: (pid) => loadPropertyDataRef.current(pid),
+    showToast,
+    setGuestModalType,
+    setShowQuickModal,
+    autoFilledTotalRef,
+  });
+
+  const {
+    bookingForm,
+    setBookingForm,
+    editingBooking,
+    setEditingBooking,
+    editBookingForm,
+    setEditBookingForm,
+    checkoutDepositBooking,
+    setCheckoutDepositBooking,
+    payingBooking,
+    setPayingBooking,
+    paymentForm,
+    setPaymentForm,
+    getBookingPaymentSummary,
+    resetBookingModals,
+    openPaymentModal: rawOpenPaymentModal,
+    openEditBookingModal,
+    handleUpdateBookingStatus,
+  } = bookingsMgr;
+
+  const openPaymentModal = useCallback(
+    (b) => {
+      if (!isCurrentPropertyActive) {
+        return showToast('Unit ini sedang nonaktif. Pembayaran baru dikunci.', 'error');
+      }
+      rawOpenPaymentModal(b);
+    },
+    [isCurrentPropertyActive, rawOpenPaymentModal, showToast]
+  );
+
+  const ownStaffLedger = useMemo(() => {
+    if (!session?.user?.id) return [];
+    return ledger.filter(
+      (e) => e.created_by === session.user.id && e.entry_type === 'expense' && e.category !== 'gaji'
+    );
+  }, [ledger, session?.user?.id]);
+
+  const ownStaffBudgets = useMemo(() => {
+    if (!session?.user?.id) return [];
+    return budgets.filter((b) => b.user_id === session.user.id);
+  }, [budgets, session?.user?.id]);
+
+  const activeStaffBudget = useMemo(() => {
+    if (!session?.user?.id) return null;
+    return ownStaffBudgets.find((b) => b.status === 'active') || ownStaffBudgets[0] || null;
+  }, [ownStaffBudgets, session?.user?.id]);
+
+  const ledgerBudget = useLedgerAndBudget({
+    session,
+    currentProperty,
+    isOwner,
+    isKostProperty,
+    canManageBudget,
+    isOffline,
+    syncingQueue,
+    ledger,
+    setLedger,
+    bookings,
+    bookingPayments,
+    activeStaffBudget,
+    getMemberLabel,
+    loadPropertyData: (pid) => loadPropertyDataRef.current(pid),
+    refreshPendingQueueCount,
+    showToast,
+    setShowQuickModal,
+    setShowTopUpForm,
+  });
+
+  const {
+    editingEntry,
+    setEditingEntry,
+    editEntryForm,
+    setEditEntryForm,
+    savingEntry,
+    staffExpForm,
+    setStaffExpForm,
+    opExpForm,
+    setOpExpForm,
+    salaryForm,
+    setSalaryForm,
+    topUpForm,
+    setTopUpForm,
+    openEditEntryModal,
+    handleSaveEditedEntry,
+    handleDiscardPendingEntry,
+    handleDeleteLedgerEntry,
+    handleSaveEditedTopUp,
+    handleDeleteTopUp,
+    handleStaffExpense,
+    handleOperationalExpense,
+    handleRecordSalary,
+    handleTopUp,
+  } = ledgerBudget;
+
+  useEffect(() => {
+    resetOnPropertySwitchRef.current = () => {
+      setEditingPropId(null);
+      setEditingUnitId(null);
+      setEditingEntry(null);
+      resetBookingModals();
+      setGuestModalType(null);
+      setCalendarUnitFilter('all');
+      setSelectedCalendarDate('');
+      setShowTopUpForm(false);
+      setTopUpHistoryFilter('all');
+      setHistoryMemberFilter('all');
+      setHistoryCategoryFilter(null);
+      setShowAllHistoryCategories(false);
+      setRevenueChartOffset(0);
+      setSelectedRevenueMonthKey(null);
+      setHistoryVisibleCount(20);
+    };
+  }, [resetBookingModals, setEditingEntry]);
 
   const applyTrackTransform = useCallback((offsetPx, withTransition) => {
     const el = calTrackRef.current;
@@ -554,588 +540,10 @@ export default function App() {
   }, [manageMenuOpen, accountMenuOpen]);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      const nextSession = data.session ?? null;
-      setSession(nextSession);
-      setAccountEmail(nextSession?.user?.email || '');
-      setAuthReady(true);
-    });
-    const { data: sub } = supabase.auth.onAuthStateChange((event, next) => {
-      const nextSession = next ?? null;
-      setSession(nextSession);
-      setAccountEmail(nextSession?.user?.email || '');
-      if (event === 'PASSWORD_RECOVERY') {
-        setIsRecoveryMode(true);
-        setAuthMode('login');
-      }
-    });
-    return () => sub.subscription.unsubscribe();
-  }, []);
-
-  const loadOwnProfile = useCallback(async (userId, fallbackEmail = '') => {
-    if (!userId) return;
-    try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('id, email, full_name, phone')
-        .eq('id', userId)
-        .maybeSingle();
-      if (error) return;
-      if (data) {
-        setProfileFullName(data.full_name || '');
-        setProfilePhone(data.phone || '');
-        setProfilesMap((prev) => ({ ...prev, [userId]: data }));
-      } else if (fallbackEmail) {
-        setAccountEmail(fallbackEmail);
-      }
-    } catch {}
-  }, []);
-
-  const loadBase = useCallback(
-    async (userId) => {
-      setLoading(true);
-      try {
-        const [memRes, propRes] = await Promise.all([
-          supabase
-            .from('property_members')
-            .select('*')
-            .eq('user_id', userId)
-            .eq('is_active', true),
-          supabase.from('properties').select('*').order('created_at', { ascending: true }),
-        ]);
-        if (memRes.error) throw memRes.error;
-        if (propRes.error) throw propRes.error;
-
-        const props = propRes.data || [];
-        setMemberships(memRes.data || []);
-        setProperties(props);
-        setManageMode(props.length === 0 ? 'units' : null);
-
-        const savedId = readSavedPropertyId();
-        setSelectedPropertyId((prev) => {
-          const candidate = prev || savedId;
-          const resolved = props.some((p) => p.id === candidate) ? candidate : props[0]?.id || '';
-          writeSavedPropertyId(resolved);
-          return resolved;
-        });
-      } catch (err) {
-        showToast(`Gagal memuat properti: ${err.message}`, 'error');
-      } finally {
-        setLoading(false);
-      }
-    },
-    [showToast]
-  );
-
-  const loadPropertyData = useCallback(
-    async (propertyId) => {
-      if (!propertyId) return;
-      setLoading(true);
-
-      let cachedRows = [];
-      try {
-        cachedRows = await getCachedLedger(propertyId);
-        if (cachedRows.length > 0) {
-          setLedger(cachedRows);
-        }
-        await refreshPendingQueueCount(propertyId);
-      } catch {}
-
-      try {
-        if (typeof navigator !== 'undefined' && navigator.onLine) {
-          setSyncingQueue(true);
-          const syncRes = await flushLedgerQueue(supabase);
-          if (syncRes.synced > 0) {
-            showToast(`${syncRes.synced} transaksi offline berhasil disinkronkan.`);
-          }
-          if (syncRes.conflicts > 0) {
-            showToast(`${syncRes.conflicts} transaksi perlu dicek (konflik sync).`, 'error');
-          }
-        }
-      } catch {} finally {
-        setSyncingQueue(false);
-      }
-
-      try {
-        const [uRes, bRes, bpRes, lRes, bgRes, mRes] = await Promise.all([
-          supabase.from('units').select('*').eq('property_id', propertyId).order('name'),
-          supabase
-            .from('bookings')
-            .select('*')
-            .eq('property_id', propertyId)
-            .order('check_in', { ascending: true }),
-          supabase
-            .from('booking_payments')
-            .select('*')
-            .eq('property_id', propertyId)
-            .order('created_at', { ascending: false }),
-          supabase
-            .from('ledger_entries')
-            .select('*')
-            .eq('property_id', propertyId)
-            .order('entry_date', { ascending: false })
-            .limit(300),
-          supabase
-            .from('staff_budgets')
-            .select('*')
-            .eq('property_id', propertyId)
-            .order('period_start', { ascending: false }),
-          supabase
-            .from('property_members')
-            .select('*')
-            .eq('property_id', propertyId)
-            .order('created_at', { ascending: true }),
-        ]);
-        if (uRes.error) throw uRes.error;
-        if (bRes.error) throw bRes.error;
-        if (lRes.error) throw lRes.error;
-        if (bgRes.error) throw bgRes.error;
-
-        const ledgerRows = lRes.data || [];
-        await cacheLedgerSnapshot(propertyId, ledgerRows);
-        const mergedLedger = await getCachedLedger(propertyId);
-
-        setUnits(uRes.data || []);
-        setBookings(bRes.data || []);
-        setBookingPayments(bpRes.error ? [] : bpRes.data || []);
-        setLedger(mergedLedger.length > 0 ? mergedLedger : ledgerRows);
-        setBudgets(bgRes.data || []);
-
-        const membersList = mRes.error ? [] : mRes.data || [];
-        setPropertyMembers(membersList);
-
-        const userIds = [
-          ...new Set([
-            ...membersList.map((m) => m.user_id).filter(Boolean),
-            ...ledgerRows.map((e) => e.created_by).filter(Boolean),
-          ]),
-        ];
-        if (userIds.length > 0) {
-          const profRes = await supabase
-            .from('profiles')
-            .select('id, email, full_name, phone')
-            .in('id', userIds);
-          if (!profRes.error && profRes.data) {
-            const nextMap = {};
-            profRes.data.forEach((pr) => {
-              nextMap[pr.id] = pr;
-            });
-            setProfilesMap((prev) => ({ ...prev, ...nextMap }));
-            if (session?.user?.id && nextMap[session.user.id]) {
-              setProfileFullName(nextMap[session.user.id].full_name || '');
-              setProfilePhone(nextMap[session.user.id].phone || '');
-            }
-          }
-        }
-      } catch (err) {
-        if (cachedRows.length === 0) {
-          showToast(`Gagal memuat data: ${err.message}`, 'error');
-        }
-      } finally {
-        await refreshPendingQueueCount(propertyId);
-        setLoading(false);
-      }
-    },
-    [session?.user?.id, refreshPendingQueueCount, showToast]
-  );
-
-  useEffect(() => {
-    if (!isOffline && selectedPropertyId && session?.user?.id) {
-      loadPropertyData(selectedPropertyId);
+    if (session?.user?.id) {
+      loadOwnProfile(session.user.id, session.user.email || '');
     }
-  }, [isOffline, selectedPropertyId, session?.user?.id, loadPropertyData]);
-
-  const currentProperty = useMemo(
-    () => properties.find((p) => p.id === selectedPropertyId) || null,
-    [properties, selectedPropertyId]
-  );
-
-  const handleRetryConflictItem = async (item) => {
-    if (!item || syncingQueue) return;
-    await retryConflictLedgerEntry(item.queue_id);
-    await refreshPendingQueueCount(currentProperty?.id || '');
-    if (typeof navigator !== 'undefined' && navigator.onLine && currentProperty?.id) {
-      await loadPropertyData(currentProperty.id);
-    } else {
-      showToast('Item konflik dikembalikan ke antrean pending.');
-    }
-  };
-
-  const handleDiscardConflictItem = async (item) => {
-    if (!item || syncingQueue) return;
-    const label = item.payload?.notes || item.payload?.category || item.queue_id;
-    const ok = window.confirm(
-      `Buang transaksi konflik "${label}" (${formatRupiah(item.payload?.amount || 0)}) dari antrean lokal?`
-    );
-    if (!ok) return;
-    await discardConflictLedgerEntry(item);
-    if (currentProperty?.id) {
-      const merged = await getCachedLedger(currentProperty.id);
-      setLedger(merged);
-    }
-    await refreshPendingQueueCount(currentProperty?.id || '');
-    showToast('Item konflik dibuang dari antrean lokal.');
-  };
-
-  const paymentsByBookingId = useMemo(() => {
-    const map = {};
-    bookingPayments.forEach((p) => {
-      if (!map[p.booking_id]) map[p.booking_id] = [];
-      map[p.booking_id].push(p);
-    });
-    return map;
-  }, [bookingPayments]);
-
-  const getBookingPaymentSummary = useCallback(
-    (b) => {
-      const list = paymentsByBookingId[b.id] || [];
-      const paidFromPayments = list
-        .filter((p) => p.status === 'paid' && (p.kind === 'rent' || p.kind === 'payout'))
-        .reduce((s, p) => s + Number(p.amount || 0), 0);
-
-      const linkedLedgerIds = new Set(list.map((p) => p.ledger_entry_id).filter(Boolean));
-      const paidFromUnlinkedLedger = ledger
-        .filter(
-          (e) =>
-            e.booking_id === b.id &&
-            e.entry_type === 'rent_in' &&
-            !linkedLedgerIds.has(e.id)
-        )
-        .reduce((s, e) => s + Number(e.amount || 0), 0);
-
-      const paidRent = paidFromPayments + paidFromUnlinkedLedger;
-      const total = Number(b.total_amount || 0);
-      const remaining = Math.max(0, total - paidRent);
-      const isPaid = total > 0 && remaining === 0;
-
-      const depositRefunded = list
-        .filter((p) => p.status === 'paid' && p.kind === 'refund')
-        .reduce((s, p) => s + Number(p.amount || 0), 0);
-
-      return { list, paidRent, remaining, total, isPaid, depositRefunded };
-    },
-    [paymentsByBookingId, ledger]
-  );
-
-  const openPaymentModal = (b) => {
-    const summary = getBookingPaymentSummary(b);
-    const defaultKind = b.payment_scheme === 'airbnb_payout' ? 'payout' : 'rent';
-    setGuestModalType(null);
-    setPayingBooking(b);
-    setPaymentForm({
-      kind: defaultKind,
-      amount: summary.remaining > 0 ? String(summary.remaining) : '',
-      paidAt: getLocalTodayIso(),
-      label:
-        defaultKind === 'payout'
-          ? 'Payout Airbnb H+1'
-          : summary.paidRent > 0
-            ? 'Pelunasan'
-            : 'DP / Termin 1',
-    });
-  };
-
-  const handleSaveBookingPayment = async (e) => {
-    e.preventDefault();
-    if (savingPayment || !payingBooking || !currentProperty || !session?.user?.id) return;
-    const amt = parseDigitsToNumber(paymentForm.amount);
-    if (!(amt > 0)) return showToast('Nominal harus lebih dari 0.', 'error');
-
-    const paidAtIso = String(paymentForm.paidAt || '').trim() || getLocalTodayIso();
-    const expectedKind = payingBooking.payment_scheme === 'airbnb_payout' ? 'payout' : 'rent';
-    const effectiveKind =
-      paymentForm.kind === 'deposit'
-        ? 'deposit'
-        : paymentForm.kind === 'rent' || paymentForm.kind === 'payout'
-          ? paymentForm.kind
-          : expectedKind;
-    const isDeposit = effectiveKind === 'deposit';
-    const prev = getBookingPaymentSummary(payingBooking);
-
-    if (!isDeposit) {
-      if (prev.remaining <= 0) {
-        return showToast(
-          'Tagihan sewa reservasi ini sudah lunas. Perbarui rate/total tagihan dulu jika ada kenaikan.',
-          'error'
-        );
-      }
-      if (amt > prev.remaining) {
-        return showToast(
-          `Nominal melebihi sisa tagihan (${formatRupiah(prev.remaining)}). Perbarui rate reservasi jika tagihan sah lebih besar.`,
-          'error'
-        );
-      }
-    }
-
-    setSavingPayment(true);
-    try {
-      const labelText =
-        paymentForm.label?.trim() ||
-        (isDeposit ? 'Deposit' : effectiveKind === 'payout' ? 'Payout Airbnb / OTA' : 'Pembayaran Sewa');
-      const noteText = [labelText, payingBooking.guest_name].filter(Boolean).join(' - ');
-      const periodMonthIso = `${paidAtIso.slice(0, 7)}-01`;
-      const clientMutationId = createMutationId();
-
-      const { data: ledgerRow, error: ledgerErr } = await supabase
-        .from('ledger_entries')
-        .insert({
-          property_id: currentProperty.id,
-          unit_id: payingBooking.unit_id || null,
-          booking_id: payingBooking.id,
-          entry_type: isDeposit ? 'deposit_in' : 'rent_in',
-          category: isDeposit ? 'deposit' : 'sewa',
-          amount: amt,
-          entry_date: paidAtIso,
-          period_month: isDeposit ? null : periodMonthIso,
-          notes: noteText,
-          client_mutation_id: clientMutationId,
-          created_by: session.user.id,
-        })
-        .select()
-        .single();
-      if (ledgerErr) throw ledgerErr;
-
-      const pendingRow = (prev.list || []).find(
-        (p) => p.status === 'pending' && p.kind === effectiveKind && !p.ledger_entry_id
-      );
-
-      if (pendingRow) {
-        const { error: updErr } = await supabase
-          .from('booking_payments')
-          .update({
-            label: labelText,
-            amount: amt,
-            paid_at: paidAtIso,
-            status: 'paid',
-            ledger_entry_id: ledgerRow?.id || null,
-          })
-          .eq('id', pendingRow.id)
-          .eq('property_id', currentProperty.id);
-        if (updErr) throw updErr;
-      } else {
-        const { error: bpErr } = await supabase.from('booking_payments').insert({
-          property_id: currentProperty.id,
-          booking_id: payingBooking.id,
-          kind: effectiveKind,
-          label: labelText,
-          amount: amt,
-          paid_at: paidAtIso,
-          status: 'paid',
-          ledger_entry_id: ledgerRow?.id || null,
-          created_by: session.user.id,
-        });
-        if (bpErr) throw bpErr;
-      }
-
-      if (!isDeposit) {
-        const nextTotalPaid = prev.paidRent + amt;
-        const nextStatus =
-          nextTotalPaid >= prev.total ? 'paid' : nextTotalPaid > 0 ? 'partial' : 'unpaid';
-        await supabase
-          .from('bookings')
-          .update({ payment_status: nextStatus })
-          .eq('id', payingBooking.id)
-          .eq('property_id', currentProperty.id);
-      } else {
-        await supabase
-          .from('bookings')
-          .update({
-            deposit_amount: Math.max(Number(payingBooking.deposit_amount || 0), amt),
-            deposit_status: 'held',
-          })
-          .eq('id', payingBooking.id)
-          .eq('property_id', currentProperty.id);
-      }
-
-      setPayingBooking(null);
-      showToast('Pembayaran berhasil dicatat ke kas.');
-      await loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(`Gagal mencatat pembayaran: ${err.message}`, 'error');
-    } finally {
-      setSavingPayment(false);
-    }
-  };
-
-  const applyCheckoutStatusUpdate = async (bookingId, nextStatus = 'checked_out') => {
-    const { data, error } = await supabase
-      .from('bookings')
-      .update({ status: nextStatus })
-      .eq('id', bookingId)
-      .eq('property_id', currentProperty.id)
-      .select();
-    if (error) throw error;
-    if (!data || data.length === 0) {
-      throw new Error('Tidak ada baris yang ter-update.');
-    }
-  };
-
-  const openCheckoutDepositModal = (b) => {
-    const depAmt = Number(b.deposit_amount || 0);
-    setGuestModalType(null);
-    setCheckoutDepositBooking(b);
-    setCheckoutDepositForm({
-      action: 'full_refund',
-      refundAmount: depAmt > 0 ? formatThousandsId(depAmt) : '0',
-      deductionAmount: '',
-      deductionCategory: 'maintenance',
-      notes: '',
-    });
-  };
-
-  const handleConfirmCheckoutDeposit = async (e) => {
-    e.preventDefault();
-    if (!checkoutDepositBooking || !currentProperty || !session?.user?.id) return;
-    const b = checkoutDepositBooking;
-    const depAmt = Number(b.deposit_amount || 0);
-    const today = getLocalTodayIso();
-    const action = checkoutDepositForm.action;
-
-    const deductionInput = parseDigitsToNumber(checkoutDepositForm.deductionAmount);
-    const autoRefund = Math.max(0, depAmt - deductionInput);
-
-    if (action === 'partial_refund') {
-      if (!(deductionInput > 0) || deductionInput > depAmt) {
-        return showToast(
-          `Potongan kerusakan harus antara Rp 1 dan ${formatRupiah(depAmt)}.`,
-          'error'
-        );
-      }
-    }
-
-    setSavingCheckoutDeposit(true);
-    try {
-      let nextDepositStatus = b.deposit_status || 'unpaid';
-      const customNote = checkoutDepositForm.notes.trim();
-
-      if (action === 'full_refund') {
-        if (depAmt > 0) {
-          const { data: refundLedger, error: lErr } = await supabase
-            .from('ledger_entries')
-            .insert({
-              property_id: currentProperty.id,
-              unit_id: b.unit_id || null,
-              booking_id: b.id,
-              entry_type: 'deposit_refund',
-              category: 'deposit_refund',
-              amount: depAmt,
-              entry_date: today,
-              notes: [customNote || 'Pengembalian deposit penuh', b.guest_name]
-                .filter(Boolean)
-                .join(' - '),
-              client_mutation_id: createMutationId(),
-              created_by: session.user.id,
-            })
-            .select()
-            .single();
-          if (lErr) throw lErr;
-
-          await supabase.from('booking_payments').insert({
-            property_id: currentProperty.id,
-            booking_id: b.id,
-            kind: 'refund',
-            label: 'Refund Deposit Penuh',
-            amount: depAmt,
-            paid_at: today,
-            status: 'paid',
-            ledger_entry_id: refundLedger?.id || null,
-            created_by: session.user.id,
-          });
-        }
-        nextDepositStatus = 'refunded';
-      } else if (action === 'partial_refund') {
-        if (autoRefund > 0) {
-          const { data: refundLedger, error: lErr } = await supabase
-            .from('ledger_entries')
-            .insert({
-              property_id: currentProperty.id,
-              unit_id: b.unit_id || null,
-              booking_id: b.id,
-              entry_type: 'deposit_refund',
-              category: 'deposit_refund',
-              amount: autoRefund,
-              entry_date: today,
-              notes: [customNote || 'Pengembalian deposit sebagian', b.guest_name]
-                .filter(Boolean)
-                .join(' - '),
-              client_mutation_id: createMutationId(),
-              created_by: session.user.id,
-            })
-            .select()
-            .single();
-          if (lErr) throw lErr;
-
-          await supabase.from('booking_payments').insert({
-            property_id: currentProperty.id,
-            booking_id: b.id,
-            kind: 'refund',
-            label: 'Refund Deposit Sebagian',
-            amount: autoRefund,
-            paid_at: today,
-            status: 'paid',
-            ledger_entry_id: refundLedger?.id || null,
-            created_by: session.user.id,
-          });
-        }
-
-        if (deductionInput > 0) {
-          const { error: expErr } = await supabase.from('ledger_entries').insert({
-            property_id: currentProperty.id,
-            unit_id: b.unit_id || null,
-            booking_id: b.id,
-            entry_type: 'expense',
-            category: checkoutDepositForm.deductionCategory || 'maintenance',
-            amount: deductionInput,
-            entry_date: today,
-            notes: [customNote || 'Potongan deposit (kerusakan/tagihan)', b.guest_name]
-              .filter(Boolean)
-              .join(' - '),
-            client_mutation_id: createMutationId(),
-            created_by: session.user.id,
-          });
-          if (expErr) throw expErr;
-        }
-        nextDepositStatus = 'partially_refunded';
-      } else if (action === 'forfeit') {
-        nextDepositStatus = 'forfeited';
-      }
-
-      const { error: bErr } = await supabase
-        .from('bookings')
-        .update({
-          status: 'checked_out',
-          deposit_status: nextDepositStatus,
-        })
-        .eq('id', b.id)
-        .eq('property_id', currentProperty.id);
-      if (bErr) throw bErr;
-
-      setCheckoutDepositBooking(null);
-      showToast('Check-out & penyelesaian deposit berhasil disimpan.');
-      await loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(`Gagal memproses deposit check-out: ${err.message}`, 'error');
-    } finally {
-      setSavingCheckoutDeposit(false);
-    }
-  };
-
-  const handleManualRefresh = useCallback(async () => {
-    if (!session?.user?.id || isRefreshing) return;
-    setIsRefreshing(true);
-    try {
-      if (typeof navigator !== 'undefined' && navigator.onLine) {
-        await loadBase(session.user.id);
-      }
-      if (selectedPropertyId) {
-        await loadPropertyData(selectedPropertyId);
-      }
-      showToast(isOffline ? 'Menampilkan data cache lokal.' : 'Data diperbarui.');
-    } finally {
-      setIsRefreshing(false);
-      setPullDistance(0);
-    }
-  }, [session?.user?.id, isRefreshing, isOffline, loadBase, selectedPropertyId, loadPropertyData, showToast]);
+  }, [session?.user?.id, session?.user?.email, loadOwnProfile]);
 
   const handleTouchStart = (e) => {
     if (isRefreshing || calSwipeRef.current.active || earningSwipeRef.current.active) return;
@@ -1281,43 +689,6 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (session?.user?.id) {
-      loadOwnProfile(session.user.id, session.user.email || '');
-      loadBase(session.user.id);
-    } else {
-      setMemberships([]);
-      setProperties([]);
-      setSelectedPropertyId('');
-      setProfileFullName('');
-      setProfilePhone('');
-      setAccountPageOpen(false);
-    }
-  }, [session?.user?.id, session?.user?.email, loadOwnProfile, loadBase]);
-
-  useEffect(() => {
-    if (selectedPropertyId) {
-      setEditingPropId(null);
-      setEditingUnitId(null);
-      setEditingEntry(null);
-      setEditingBooking(null);
-      setCheckoutDepositBooking(null);
-      setPayingBooking(null);
-      setGuestModalType(null);
-      setCalendarUnitFilter('all');
-      setSelectedCalendarDate('');
-      setShowTopUpForm(false);
-      setTopUpHistoryFilter('all');
-      setHistoryMemberFilter('all');
-      setHistoryCategoryFilter(null);
-      setShowAllHistoryCategories(false);
-      setRevenueChartOffset(0);
-      setSelectedRevenueMonthKey(null);
-      setHistoryVisibleCount(20);
-      loadPropertyData(selectedPropertyId);
-    }
-  }, [selectedPropertyId, loadPropertyData]);
-
-  useEffect(() => {
     setHistoryVisibleCount(20);
   }, [historyFilter, historyPeriod, historyMemberFilter, historyCategoryFilter, activeTab]);
 
@@ -1331,23 +702,7 @@ export default function App() {
       }
       return prev;
     });
-  }, [units]);
-
-  const currentMember = useMemo(
-    () => memberships.find((m) => m.property_id === selectedPropertyId) || null,
-    [memberships, selectedPropertyId]
-  );
-
-  const isKostProperty = currentProperty?.business_type === 'kost';
-  const isOwner =
-    currentMember?.role === 'owner' ||
-    Boolean(session?.user?.id && currentProperty?.owner_user_id === session.user.id);
-  const isManager = !isOwner && currentMember?.role === 'manager';
-  const isStaff = !isOwner && !isManager && currentMember?.role === 'staff';
-  const canEditProperty = isOwner || isManager;
-  const canEditUnits = isOwner || (isManager && Boolean(currentMember?.can_edit_rates));
-  const canManageBudget = isOwner || (isManager && Boolean(currentMember?.can_manage_ledger));
-  const canEditBookings = isOwner || isManager;
+  }, [units, setBookingForm]);
 
   const todayIso = getLocalTodayIso();
   const currentYear = todayIso.slice(0, 4);
@@ -1410,7 +765,7 @@ export default function App() {
       autoFilledTotalRef.current = formattedAuto;
       return { ...prev, totalAmount: formattedAuto };
     });
-  }, [isKostProperty, selectedBookingUnit?.id, selectedBookingUnit?.base_rate, bookingForm.billingMonths]);
+  }, [isKostProperty, selectedBookingUnit?.id, selectedBookingUnit?.base_rate, bookingForm.billingMonths, setBookingForm]);
 
   const bookedRangesForPicker = useMemo(() => {
     if (datePickerTarget === 'edit' && editingBooking) {
@@ -1443,6 +798,9 @@ export default function App() {
   };
 
   const openQuickActionModal = () => {
+    if (!isCurrentPropertyActive) {
+      return showToast('Unit ini sedang nonaktif. Transaksi baru dikunci.', 'error');
+    }
     setAccountPageOpen(false);
     setQuickModalMode(isStaff ? 'expense' : 'menu');
     setShowQuickModal(true);
@@ -1468,30 +826,12 @@ export default function App() {
     setSalaryForm((prev) =>
       payableTeamMembers.some((m) => m.user_id === prev.staffId) ? prev : { ...prev, staffId: firstId }
     );
-  }, [payableTeamMembers]);
-
-  const getMemberLabel = useCallback(
-    (userId) => {
-      if (!userId) return 'Tidak diketahui';
-      const p = profilesMap[userId];
-      if (p?.full_name) return p.full_name;
-      if (p?.email) return p.email;
-      return userId.slice(0, 8);
-    },
-    [profilesMap]
-  );
-
-  const getMemberRole = useCallback(
-    (userId) => {
-      if (!userId) return 'staff';
-      if (currentProperty?.owner_user_id === userId) return 'owner';
-      const found = propertyMembers.find((m) => m.user_id === userId);
-      return found?.role || 'staff';
-    },
-    [propertyMembers, currentProperty?.owner_user_id]
-  );
+  }, [payableTeamMembers, setTopUpForm, setSalaryForm]);
 
   const openTopUpForMember = (userId = '') => {
+    if (!isCurrentPropertyActive) {
+      return showToast('Unit ini sedang nonaktif. Top-up baru dikunci.', 'error');
+    }
     if (userId) setTopUpForm((prev) => ({ ...prev, staffId: userId }));
     setShowTopUpForm(true);
   };
@@ -1609,221 +949,6 @@ export default function App() {
       applyTrackTransform(0, true);
     }
   };
-
-  const openEditBookingModal = (b) => {
-    if (!canEditBookings) return;
-    setGuestModalType(null);
-    setEditingBooking(b);
-    setEditBookingForm({
-      guestName: b.guest_name || '',
-      guestPhone: b.guest_phone || '',
-      checkIn: b.check_in || '',
-      checkOut: b.check_out || '',
-      status: b.status || 'confirmed',
-    });
-  };
-
-  const handleSaveEditedBooking = async (e) => {
-    e.preventDefault();
-    if (!editingBooking || !canEditBookings) return;
-    const { guestName, guestPhone, checkIn: nextIn, checkOut: nextOut, status } = editBookingForm;
-    if (!nextIn || !nextOut || nextOut <= nextIn) {
-      return showToast('Tanggal check-out harus lebih besar dari check-in.', 'error');
-    }
-
-    const overlap =
-      status !== 'cancelled' &&
-      bookings.some(
-        (b) =>
-          b.id !== editingBooking.id &&
-          b.status !== 'cancelled' &&
-          (!editingBooking.unit_id || b.unit_id === editingBooking.unit_id) &&
-          b.check_in < nextOut &&
-          b.check_out > nextIn
-      );
-    if (overlap) {
-      return showToast('Rentang tanggal bentrok dengan reservasi lain.', 'error');
-    }
-
-    const summary = getBookingPaymentSummary(editingBooking);
-    const isCancelling = status === 'cancelled' && editingBooking.status !== 'cancelled';
-    const depAmount = Number(editingBooking.deposit_amount || 0);
-    const hasHeldDeposit = depAmount > 0 && editingBooking.deposit_status === 'held';
-
-    let refundAmount = 0;
-    let depositRefundAmount = 0;
-    let nextDepositStatus = editingBooking.deposit_status || 'unpaid';
-
-    if (isCancelling) {
-      if (summary.paidRent > 0) {
-        const doRefund = window.confirm(
-          `Reservasi ini sudah tercatat masuk kas sewa ${formatRupiah(summary.paidRent)}.\n\n` +
-            `OK = Catat refund sewa keluar ke kas\n` +
-            `Cancel = Anggap hangus (kas sewa tetap masuk)`
-        );
-        if (doRefund) {
-          const raw = window.prompt(
-            `Nominal refund sewa (maks. ${formatRupiah(summary.paidRent)}):`,
-            String(summary.paidRent)
-          );
-          const parsed = parseDigitsToNumber(raw);
-          if (!Number.isFinite(parsed) || parsed <= 0 || parsed > summary.paidRent) {
-            return showToast('Nominal refund sewa tidak valid. Pembatalan dibatalkan.', 'error');
-          }
-          refundAmount = parsed;
-        }
-      }
-
-      if (hasHeldDeposit) {
-        const refundDep = window.confirm(
-          `Deposit ditahan sebesar ${formatRupiah(depAmount)}.\n\n` +
-            `OK = Kembalikan deposit ke tamu\n` +
-            `Cancel = Deposit hangus (forfeited)`
-        );
-        if (refundDep) {
-          const rawDep = window.prompt(
-            `Nominal refund deposit (maks. ${formatRupiah(depAmount)}):`,
-            String(depAmount)
-          );
-          const parsedDep = parseDigitsToNumber(rawDep);
-          if (!Number.isFinite(parsedDep) || parsedDep <= 0 || parsedDep > depAmount) {
-            return showToast('Nominal refund deposit tidak valid. Pembatalan dibatalkan.', 'error');
-          }
-          depositRefundAmount = parsedDep;
-          nextDepositStatus = parsedDep >= depAmount ? 'refunded' : 'partially_refunded';
-        } else {
-          nextDepositStatus = 'forfeited';
-        }
-      }
-    }
-
-    setSavingBooking(true);
-    try {
-      const nextPaymentStatus =
-        status === 'cancelled' && summary.paidRent === 0
-          ? 'cancelled'
-          : editingBooking.payment_status;
-
-      const { data, error } = await supabase
-        .from('bookings')
-        .update({
-          guest_name: guestName.trim(),
-          guest_phone: guestPhone.trim(),
-          check_in: nextIn,
-          check_out: nextOut,
-          status,
-          payment_status: nextPaymentStatus,
-          deposit_status: nextDepositStatus,
-        })
-        .eq('id', editingBooking.id)
-        .eq('property_id', currentProperty.id)
-        .select();
-      if (error) throw error;
-      if (!data || data.length === 0) {
-        throw new Error('Tidak ada baris yang ter-update (cek izin RLS booking).');
-      }
-
-      if (status === 'cancelled') {
-        await supabase
-          .from('booking_payments')
-          .update({ status: 'cancelled' })
-          .eq('booking_id', editingBooking.id)
-          .eq('property_id', currentProperty.id)
-          .eq('status', 'pending');
-      }
-
-      const currentTodayIso = getLocalTodayIso();
-
-      if (refundAmount > 0) {
-        const { data: refundLedger, error: refundLedgerErr } = await supabase
-          .from('ledger_entries')
-          .insert({
-            property_id: currentProperty.id,
-            unit_id: editingBooking.unit_id || null,
-            booking_id: editingBooking.id,
-            entry_type: 'expense',
-            category: 'lainnya',
-            amount: refundAmount,
-            entry_date: currentTodayIso,
-            notes: `Refund sewa cancel - ${guestName.trim()}`,
-            client_mutation_id: createMutationId(),
-            created_by: session.user.id,
-          })
-          .select()
-          .single();
-        if (refundLedgerErr) throw refundLedgerErr;
-
-        await supabase.from('booking_payments').insert({
-          property_id: currentProperty.id,
-          booking_id: editingBooking.id,
-          kind: 'refund',
-          label: 'Refund Sewa Pembatalan',
-          amount: refundAmount,
-          paid_at: currentTodayIso,
-          status: 'paid',
-          ledger_entry_id: refundLedger?.id || null,
-          created_by: session.user.id,
-        });
-      }
-
-      if (depositRefundAmount > 0) {
-        const { data: depLedger, error: depLedgerErr } = await supabase
-          .from('ledger_entries')
-          .insert({
-            property_id: currentProperty.id,
-            unit_id: editingBooking.unit_id || null,
-            booking_id: editingBooking.id,
-            entry_type: 'deposit_refund',
-            category: 'deposit_refund',
-            amount: depositRefundAmount,
-            entry_date: currentTodayIso,
-            notes: `Refund deposit cancel - ${guestName.trim()}`,
-            client_mutation_id: createMutationId(),
-            created_by: session.user.id,
-          })
-          .select()
-          .single();
-        if (depLedgerErr) throw depLedgerErr;
-
-        await supabase.from('booking_payments').insert({
-          property_id: currentProperty.id,
-          booking_id: editingBooking.id,
-          kind: 'refund',
-          label: 'Refund Deposit Pembatalan',
-          amount: depositRefundAmount,
-          paid_at: currentTodayIso,
-          status: 'paid',
-          ledger_entry_id: depLedger?.id || null,
-          created_by: session.user.id,
-        });
-      }
-
-      setEditingBooking(null);
-      showToast('Jadwal reservasi diperbarui.');
-      await loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(`Gagal memperbarui reservasi: ${err.message}`, 'error');
-    } finally {
-      setSavingBooking(false);
-    }
-  };
-
-  const ownStaffLedger = useMemo(() => {
-    if (!session?.user?.id) return [];
-    return ledger.filter(
-      (e) => e.created_by === session.user.id && e.entry_type === 'expense' && e.category !== 'gaji'
-    );
-  }, [ledger, session?.user?.id]);
-
-  const ownStaffBudgets = useMemo(() => {
-    if (!session?.user?.id) return [];
-    return budgets.filter((b) => b.user_id === session.user.id);
-  }, [budgets, session?.user?.id]);
-
-  const activeStaffBudget = useMemo(() => {
-    if (!session?.user?.id) return null;
-    return ownStaffBudgets.find((b) => b.status === 'active') || ownStaffBudgets[0] || null;
-  }, [ownStaffBudgets, session?.user?.id]);
 
   const staffBudgetSummary = useMemo(() => {
     const nowLocal = new Date();
@@ -2287,384 +1412,6 @@ export default function App() {
     };
   }, [filteredLedger, historyVisibleCount]);
 
-  const openEditEntryModal = (entry) => {
-    if (entry._sync_status === 'pending') {
-      return showToast('Transaksi Pending Sync belum bisa diedit. Gunakan tombol Buang lalu catat ulang.', 'error');
-    }
-    if (entry.created_by !== session?.user?.id) {
-      return showToast('Hanya pembuat transaksi yang bisa mengedit.', 'error');
-    }
-    setEditingEntry(entry);
-    setEditEntryForm({
-      amount: entry.amount != null ? formatThousandsId(entry.amount) : '',
-      category: entry.category || 'lainnya',
-      date: entry.entry_date || getLocalTodayIso(),
-      notes: entry.notes || '',
-    });
-  };
-
-  const handleSaveEditedEntry = async (e) => {
-    e.preventDefault();
-    if (!editingEntry || !session?.user?.id) return;
-    if (editingEntry.created_by !== session.user.id) {
-      return showToast('Hanya pembuat transaksi yang bisa mengedit.', 'error');
-    }
-    const amt = parseDigitsToNumber(editEntryForm.amount);
-    if (!(amt > 0)) return showToast('Nominal harus lebih dari 0.', 'error');
-
-    const originalCategory = String(editingEntry.category || '').toLowerCase();
-    const requestedCategory = String(editEntryForm.category || 'lainnya').toLowerCase();
-    const validCategory = LEDGER_CATEGORY_VALUES.has(requestedCategory)
-      ? requestedCategory
-      : 'lainnya';
-    const nextCategory = LOCKED_EDIT_CATEGORIES.has(originalCategory)
-      ? editingEntry.category
-      : validCategory;
-
-    setSavingEntry(true);
-    try {
-      const { error } = await supabase
-        .from('ledger_entries')
-        .update({
-          amount: amt,
-          category: nextCategory,
-          entry_date: editEntryForm.date,
-          notes: editEntryForm.notes.trim(),
-          updated_by: session.user.id,
-        })
-        .eq('id', editingEntry.id)
-        .eq('created_by', session.user.id);
-      if (error) throw error;
-      setEditingEntry(null);
-      showToast('Transaksi diperbarui.');
-      await loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(`Gagal mengedit transaksi: ${err.message}`, 'error');
-    } finally {
-      setSavingEntry(false);
-    }
-  };
-
-  const handleDiscardPendingEntry = async (entry) => {
-    if (!entry || entry._sync_status !== 'pending') return;
-    if (syncingQueue) {
-      return showToast('Sedang proses sinkronisasi. Tunggu sebentar lalu coba lagi.', 'error');
-    }
-    const ok = window.confirm(
-      `Buang transaksi Pending Sync "${entry.notes || entry.category || entry.entry_type}" (${formatRupiah(entry.amount)}) dari antrean lokal?`
-    );
-    if (!ok) return;
-
-    try {
-      await discardPendingLedgerEntry({
-        id: entry.id,
-        clientMutationId: entry.client_mutation_id,
-      });
-      if (currentProperty?.id) {
-        const merged = await getCachedLedger(currentProperty.id);
-        setLedger(merged);
-        await refreshPendingQueueCount(currentProperty.id);
-      } else {
-        setLedger((prev) => prev.filter((item) => item.id !== entry.id));
-        await refreshPendingQueueCount();
-      }
-      showToast('Transaksi Pending Sync berhasil dibuang.');
-    } catch (err) {
-      showToast(`Gagal membuang transaksi lokal: ${err.message}`, 'error');
-    }
-  };
-
-  const handleDeleteLedgerEntry = async (entry) => {
-    if (entry._sync_status === 'pending') {
-      await handleDiscardPendingEntry(entry);
-      return;
-    }
-    if (!session?.user?.id || entry.created_by !== session.user.id) {
-      return showToast('Hanya pembuat transaksi yang bisa menghapus.', 'error');
-    }
-    if (isOlderThanOneMonth(entry)) {
-      return showToast('Transaksi lebih dari 1 bulan sudah tutup buku dan tidak bisa dihapus.', 'error');
-    }
-
-    const linkedPayments = bookingPayments.filter((p) => p.ledger_entry_id === entry.id);
-    const linkedBooking = entry.booking_id
-      ? bookings.find((b) => b.id === entry.booking_id) || null
-      : null;
-
-    const linkWarning = linkedBooking
-      ? '\nCatatan: reservasi terkait akan otomatis dibatalkan (cancelled) agar tidak muncul di kalender.'
-      : linkedPayments.length > 0
-        ? '\nCatatan: pembayaran terkait akan direset ke pending/cancelled.'
-        : '';
-
-    const ok = window.confirm(
-      `Hapus transaksi "${entry.category || entry.entry_type}" (${formatRupiah(entry.amount)})?${linkWarning}`
-    );
-    if (!ok) return;
-
-    try {
-      if (linkedPayments.length > 0) {
-        const { error: bpErr } = await supabase
-          .from('booking_payments')
-          .update({
-            ledger_entry_id: null,
-            paid_at: null,
-            status: 'cancelled',
-          })
-          .eq('ledger_entry_id', entry.id)
-          .eq('property_id', currentProperty.id);
-        if (bpErr) throw bpErr;
-      }
-
-      const { error } = await supabase
-        .from('ledger_entries')
-        .delete()
-        .eq('id', entry.id)
-        .eq('created_by', session.user.id);
-      if (error) throw error;
-
-      if (linkedBooking) {
-        await supabase
-          .from('booking_payments')
-          .update({ status: 'cancelled' })
-          .eq('booking_id', linkedBooking.id)
-          .eq('property_id', currentProperty.id)
-          .eq('status', 'pending');
-
-        const { error: bErr } = await supabase
-          .from('bookings')
-          .update({
-            status: 'cancelled',
-            payment_status: 'cancelled',
-          })
-          .eq('id', linkedBooking.id)
-          .eq('property_id', currentProperty.id);
-        if (bErr) throw bErr;
-      }
-
-      showToast(
-        linkedBooking
-          ? 'Transaksi dihapus & reservasi otomatis dibatalkan.'
-          : 'Transaksi dihapus.'
-      );
-      await loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(`Gagal menghapus transaksi: ${err.message}`, 'error');
-    }
-  };
-
-  const handleSaveEditedTopUp = async (budgetRow, patch) => {
-    if (!currentProperty || !canManageBudget || !budgetRow?.id) {
-      return showToast('Tidak ada izin mengubah top-up.', 'error');
-    }
-    const nextAmount = parseDigitsToNumber(patch.allocated_amount);
-    if (!(nextAmount > 0)) {
-      return showToast('Nominal top-up harus lebih dari 0.', 'error');
-    }
-    try {
-      const { error } = await supabase
-        .from('staff_budgets')
-        .update({
-          allocated_amount: nextAmount,
-          period_start: patch.period_start || budgetRow.period_start,
-          notes: String(patch.notes || '').trim(),
-        })
-        .eq('id', budgetRow.id)
-        .eq('property_id', currentProperty.id);
-      if (error) throw error;
-      showToast('Top-up berhasil diperbarui.');
-      await loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(`Gagal memperbarui top-up: ${err.message}`, 'error');
-    }
-  };
-
-  const handleDeleteTopUp = async (budgetRow) => {
-    if (!currentProperty || !canManageBudget || !budgetRow?.id) {
-      return showToast('Tidak ada izin menghapus top-up.', 'error');
-    }
-    const linkedExpenses = ledger.filter((e) => e.budget_id === budgetRow.id);
-    const warning =
-      linkedExpenses.length > 0
-        ? `\nPeringatan: ada ${linkedExpenses.length} pengeluaran yang terhubung ke batch ini (akan dilepas tautannya).`
-        : '';
-
-    const ok = window.confirm(
-      `Hapus top-up ${formatRupiah(budgetRow.allocated_amount)} untuk ${getMemberLabel(budgetRow.user_id)}?${warning}`
-    );
-    if (!ok) return;
-
-    try {
-      if (linkedExpenses.length > 0) {
-        const { error: unlinkErr } = await supabase
-          .from('ledger_entries')
-          .update({ budget_id: null })
-          .eq('budget_id', budgetRow.id)
-          .eq('property_id', currentProperty.id);
-        if (unlinkErr) throw unlinkErr;
-      }
-
-      const { error } = await supabase
-        .from('staff_budgets')
-        .delete()
-        .eq('id', budgetRow.id)
-        .eq('property_id', currentProperty.id);
-      if (error) throw error;
-
-      showToast('Top-up berhasil dihapus.');
-      await loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(`Gagal menghapus top-up: ${err.message}`, 'error');
-    }
-  };
-
-  const handleCopyUuid = async () => {
-    const uid = session?.user?.id;
-    if (!uid) return;
-    try {
-      await navigator.clipboard.writeText(uid);
-      showToast('UUID akun berhasil disalin.');
-    } catch {
-      showToast('Gagal menyalin UUID.', 'error');
-    }
-  };
-
-  const handleSaveProfile = async (e) => {
-    e.preventDefault();
-    if (!session?.user?.id) return;
-    setSavingProfile(true);
-    try {
-      const payload = {
-        full_name: profileFullName.trim(),
-        phone: profilePhone.trim(),
-      };
-      const { error } = await supabase.from('profiles').update(payload).eq('id', session.user.id);
-      if (error) throw error;
-      setProfilesMap((prev) => ({
-        ...prev,
-        [session.user.id]: {
-          ...(prev[session.user.id] || { id: session.user.id, email: session.user.email || '' }),
-          ...payload,
-        },
-      }));
-      showToast('Profil (nama & no. telepon) berhasil disimpan.');
-    } catch (err) {
-      showToast(`Gagal menyimpan profil: ${err.message}`, 'error');
-    } finally {
-      setSavingProfile(false);
-    }
-  };
-
-  const handleUpdateEmail = async (e) => {
-    e.preventDefault();
-    const nextEmail = accountEmail.trim();
-    if (!nextEmail) return showToast('Email tidak boleh kosong.', 'error');
-    if (nextEmail === session?.user?.email) {
-      return showToast('Email sudah sama dengan yang aktif.');
-    }
-    setSavingEmail(true);
-    try {
-      const { error } = await supabase.auth.updateUser({ email: nextEmail });
-      if (error) throw error;
-      showToast('Permintaan ganti email dikirim. Cek kotak masuk email baru untuk konfirmasi.');
-    } catch (err) {
-      showToast(`Gagal mengganti email: ${err.message}`, 'error');
-    } finally {
-      setSavingEmail(false);
-    }
-  };
-
-  const handleUpdatePassword = async (e) => {
-    e.preventDefault();
-    if (newPassword.length < 6) {
-      return showToast('Password baru minimal 6 karakter.', 'error');
-    }
-    if (newPassword !== confirmPassword) {
-      return showToast('Konfirmasi password baru tidak cocok.', 'error');
-    }
-    setSavingPassword(true);
-    try {
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
-      if (error) throw error;
-      setNewPassword('');
-      setConfirmPassword('');
-      showToast('Password berhasil diperbarui.');
-    } catch (err) {
-      showToast(`Gagal mengubah password: ${err.message}`, 'error');
-    } finally {
-      setSavingPassword(false);
-    }
-  };
-
-  const handleForgotPassword = async (e) => {
-    e.preventDefault();
-    const targetEmail = email.trim();
-    if (!targetEmail) {
-      return showToast('Masukkan email akun terlebih dahulu.', 'error');
-    }
-    setAuthBusy(true);
-    try {
-      const redirectTo =
-        typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
-      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
-        redirectTo,
-      });
-      if (error) throw error;
-      showToast('Jika email terdaftar, tautan reset password telah dikirim ke kotak masuk.');
-      setAuthMode('login');
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleCompleteRecoveryPassword = async (e) => {
-    e.preventDefault();
-    if (recoveryPassword.length < 6) {
-      return showToast('Password baru minimal 6 karakter.', 'error');
-    }
-    if (recoveryPassword !== recoveryConfirmPassword) {
-      return showToast('Konfirmasi password baru tidak cocok.', 'error');
-    }
-    setAuthBusy(true);
-    try {
-      const { error } = await supabase.auth.updateUser({ password: recoveryPassword });
-      if (error) throw error;
-      setRecoveryPassword('');
-      setRecoveryConfirmPassword('');
-      setIsRecoveryMode(false);
-      if (typeof window !== 'undefined' && window.location.hash) {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      }
-      showToast('Password berhasil direset. Anda sudah masuk.');
-    } catch (err) {
-      showToast(`Gagal mengatur password baru: ${err.message}`, 'error');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleAuth = async (e) => {
-    e.preventDefault();
-    setAuthBusy(true);
-    try {
-      const fn =
-        authMode === 'login'
-          ? supabase.auth.signInWithPassword({ email, password })
-          : supabase.auth.signUp({ email, password });
-      const { error } = await fn;
-      if (error) throw error;
-      showToast(
-        authMode === 'login' ? 'Berhasil masuk.' : 'Akun dibuat. Cek email bila verifikasi aktif.'
-      );
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
   const handleCreateProperty = async (e) => {
     e.preventDefault();
     if (!propName.trim() || !session?.user?.id) return;
@@ -2677,6 +1424,7 @@ export default function App() {
           name: propName.trim(),
           business_type: propType,
           booking_mode: bookingMode,
+          is_active: true,
         })
         .select()
         .single();
@@ -2730,6 +1478,39 @@ export default function App() {
     }
   };
 
+  const handleTogglePropertyActive = async (prop) => {
+    if (!isOwner) return showToast('Hanya owner yang bisa mengubah status unit.', 'error');
+    const currentActive = prop.is_active !== false;
+    const nextActive = !currentActive;
+
+    if (!nextActive) {
+      const ok = window.confirm(
+        `Nonaktifkan unit "${prop.name}"? Transaksi baru (reservasi, pengeluaran, pembayaran, top-up) akan dikunci sampai diaktifkan kembali.`
+      );
+      if (!ok) return;
+    }
+
+    try {
+      const { error } = await supabase
+        .from('properties')
+        .update({ is_active: nextActive })
+        .eq('id', prop.id);
+      if (error) throw error;
+
+      showToast(
+        nextActive
+          ? `Unit "${prop.name}" diaktifkan kembali.`
+          : `Unit "${prop.name}" dinonaktifkan. Transaksi baru dikunci.`
+      );
+      await loadBase(session.user.id);
+      if (prop.id === selectedPropertyId) {
+        await loadPropertyData(prop.id);
+      }
+    } catch (err) {
+      showToast(`Gagal mengubah status unit: ${err.message}`, 'error');
+    }
+  };
+
   const handleDeleteProperty = async (prop) => {
     if (!isOwner) return showToast('Hanya owner yang bisa menghapus properti.', 'error');
     const ok = window.confirm(
@@ -2740,7 +1521,7 @@ export default function App() {
       const { error } = await supabase.from('properties').delete().eq('id', prop.id);
       if (error) throw error;
       if (prop.id === selectedPropertyId) {
-        writeSavedPropertyId('');
+        clearSavedPropertyId();
       }
       showToast(`Properti "${prop.name}" dihapus.`);
       await loadBase(session.user.id);
@@ -2821,656 +1602,28 @@ export default function App() {
     }
   };
 
-  const handleCreateBooking = async (e) => {
-    e.preventDefault();
-    if (savingNewBooking) return;
-    if (!currentProperty || !bookingForm.guestName.trim() || !bookingForm.checkIn || !bookingForm.checkOut) {
-      return;
-    }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      return showToast(
-        'Pembuatan reservasi baru membutuhkan koneksi internet agar tidak terjadi double booking.',
-        'error'
-      );
-    }
-
-    const targetUnitId = isKostProperty ? bookingForm.unitId : units[0]?.id || '';
-    if (isKostProperty && !targetUnitId) {
-      return showToast('Tambahkan kamar Kost terlebih dahulu di Kelola Unit.', 'error');
-    }
-    if (bookingForm.checkOut <= bookingForm.checkIn) {
-      return showToast('Tanggal keluar / akhir harus lebih besar dari tanggal masuk.', 'error');
-    }
-
-    setSavingNewBooking(true);
-    try {
-      const localOverlap =
-        targetUnitId &&
-        bookings.some(
-          (b) =>
-            b.unit_id === targetUnitId &&
-            b.status !== 'cancelled' &&
-            b.check_in < bookingForm.checkOut &&
-            b.check_out > bookingForm.checkIn
-        );
-      if (localOverlap) {
-        showToast('Tanggal bentrok dengan reservasi aktif pada unit ini.', 'error');
-        return;
-      }
-
-      let conflictQuery = supabase
-        .from('bookings')
-        .select('id, guest_name, check_in, check_out')
-        .eq('property_id', currentProperty.id)
-        .neq('status', 'cancelled')
-        .lt('check_in', bookingForm.checkOut)
-        .gt('check_out', bookingForm.checkIn)
-        .limit(1);
-
-      if (targetUnitId) {
-        conflictQuery = conflictQuery.eq('unit_id', targetUnitId);
-      }
-
-      const { data: conflicts, error: conflictErr } = await conflictQuery;
-      if (conflictErr) throw conflictErr;
-      if (conflicts && conflicts.length > 0) {
-        const c = conflicts[0];
-        showToast(
-          `Tanggal bentrok dengan ${c.guest_name} (${formatDate(c.check_in)} → ${formatDate(c.check_out)}).`,
-          'error'
-        );
-        await loadPropertyData(currentProperty.id);
-        return;
-      }
-
-      const unit = units.find((u) => u.id === targetUnitId);
-      const months = isKostProperty ? Math.max(1, Number(bookingForm.billingMonths) || 1) : 1;
-      const parsedTotal = parseDigitsToNumber(bookingForm.totalAmount);
-      const total =
-        parsedTotal > 0
-          ? parsedTotal
-          : isKostProperty
-            ? Number(unit?.base_rate || 0) * months
-            : 0;
-      const channel = bookingForm.channel || 'direct';
-      const isOtaChannel = !isKostProperty && (channel === 'airbnb' || channel === 'ota');
-      const deposit = isOtaChannel ? 0 : parseDigitsToNumber(bookingForm.depositAmount);
-      const rawPaidInput = parseDigitsToNumber(bookingForm.initialPaidAmount);
-
-      if (!isOtaChannel && total > 0 && rawPaidInput > total) {
-        showToast(
-          'Nominal bayar melebihi total tagihan. Perbarui rate/total reservasi terlebih dahulu.',
-          'error'
-        );
-        return;
-      }
-
-      const initialPaid = isOtaChannel ? 0 : Math.max(0, rawPaidInput);
-      const scheme = isOtaChannel
-        ? 'airbnb_payout'
-        : initialPaid > 0 && initialPaid < total
-          ? 'installment'
-          : 'cash_full';
-
-      const paymentStatus =
-        scheme === 'airbnb_payout'
-          ? 'pending_payout'
-          : initialPaid >= total && total > 0
-            ? 'paid'
-            : initialPaid > 0
-              ? 'partial'
-              : 'unpaid';
-
-      const expectedPayoutDate =
-        scheme === 'airbnb_payout' ? addDaysIso(bookingForm.checkIn, 1) : null;
-
-      const checkInDate = new Date(`${bookingForm.checkIn}T00:00:00`);
-      const paidUntil = isKostProperty
-        ? new Date(checkInDate.setMonth(checkInDate.getMonth() + months)).toISOString().slice(0, 10)
-        : null;
-
-      const { data: created, error } = await supabase
-        .from('bookings')
-        .insert({
-          property_id: currentProperty.id,
-          unit_id: targetUnitId || null,
-          guest_name: bookingForm.guestName.trim(),
-          guest_phone: bookingForm.guestPhone.trim(),
-          check_in: bookingForm.checkIn,
-          check_out: bookingForm.checkOut,
-          status: 'confirmed',
-          billing_cycle: isKostProperty ? 'monthly' : 'nightly',
-          billing_months: months,
-          total_amount: total,
-          deposit_amount: deposit,
-          deposit_status: deposit > 0 ? 'held' : 'unpaid',
-          paid_until: paidUntil,
-          channel,
-          payment_scheme: scheme,
-          payment_status: paymentStatus,
-          expected_payout_date: expectedPayoutDate,
-          created_by: session.user.id,
-        })
-        .select()
-        .single();
-      if (error) throw error;
-
-      if (initialPaid > 0) {
-        const rentMutationId = createMutationId();
-        const { data: rentLedger } = await supabase
-          .from('ledger_entries')
-          .insert({
-            property_id: currentProperty.id,
-            unit_id: targetUnitId || null,
-            booking_id: created.id,
-            entry_type: 'rent_in',
-            category: 'sewa',
-            amount: initialPaid,
-            entry_date: bookingForm.checkIn,
-            period_month: isKostProperty ? `${bookingForm.checkIn.slice(0, 7)}-01` : null,
-            notes: `${initialPaid < total ? 'DP / Cicilan' : 'Sewa'} ${bookingForm.guestName.trim()}`,
-            client_mutation_id: rentMutationId,
-            created_by: session.user.id,
-          })
-          .select()
-          .single();
-
-        await supabase.from('booking_payments').insert({
-          property_id: currentProperty.id,
-          booking_id: created.id,
-          kind: 'rent',
-          label: initialPaid < total ? 'DP / Pembayaran Awal' : 'Cash Lunas',
-          amount: initialPaid,
-          paid_at: bookingForm.checkIn,
-          status: 'paid',
-          ledger_entry_id: rentLedger?.id || null,
-          created_by: session.user.id,
-        });
-      } else if (scheme === 'airbnb_payout' && total > 0) {
-        await supabase.from('booking_payments').insert({
-          property_id: currentProperty.id,
-          booking_id: created.id,
-          kind: 'payout',
-          label: 'Payout Airbnb H+1',
-          amount: total,
-          due_date: expectedPayoutDate,
-          status: 'pending',
-          created_by: session.user.id,
-        });
-      }
-
-      if (deposit > 0) {
-        const depMutationId = createMutationId();
-        const { data: depLedger } = await supabase
-          .from('ledger_entries')
-          .insert({
-            property_id: currentProperty.id,
-            unit_id: targetUnitId || null,
-            booking_id: created.id,
-            entry_type: 'deposit_in',
-            category: 'deposit',
-            amount: deposit,
-            entry_date: bookingForm.checkIn,
-            notes: `Deposit ${bookingForm.guestName.trim()}`,
-            client_mutation_id: depMutationId,
-            created_by: session.user.id,
-          })
-          .select()
-          .single();
-
-        await supabase.from('booking_payments').insert({
-          property_id: currentProperty.id,
-          booking_id: created.id,
-          kind: 'deposit',
-          label: 'Deposit Jaminan',
-          amount: deposit,
-          paid_at: bookingForm.checkIn,
-          status: 'paid',
-          ledger_entry_id: depLedger?.id || null,
-          created_by: session.user.id,
-        });
-      }
-
-      autoFilledTotalRef.current = '';
-      setBookingForm((prev) => ({
-        ...prev,
-        guestName: '',
-        guestPhone: '',
-        checkOut: '',
-        totalAmount: '',
-        depositAmount: '',
-        initialPaidAmount: '',
-        recordInitialCash: false,
-      }));
-      setShowQuickModal(false);
-      showToast(isKostProperty ? 'Penghuni kost tersimpan.' : 'Reservasi vila tersimpan.');
-      loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setSavingNewBooking(false);
-    }
-  };
-
-  const handleUpdateBookingStatus = async (bookingId, nextStatus) => {
-    if (!canEditBookings) return showToast('Hanya owner/manager yang bisa mengubah status.', 'error');
-    if (nextStatus === 'checked_out') {
-      const target = bookings.find((b) => b.id === bookingId);
-      if (
-        target &&
-        Number(target.deposit_amount || 0) > 0 &&
-        target.deposit_status === 'held'
-      ) {
-        openCheckoutDepositModal(target);
-        return;
-      }
-    }
-    try {
-      await applyCheckoutStatusUpdate(bookingId, nextStatus);
-      showToast(`Status diubah menjadi ${nextStatus}.`);
-      await loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  };
-
-  const submitHybridLedgerExpense = async (payload, successOnlineMsg, successOfflineMsg) => {
-    const queueOffline = async () => {
-      await enqueueLedgerInsert(payload);
-      const merged = await getCachedLedger(currentProperty.id);
-      setLedger(merged);
-      await refreshPendingQueueCount(currentProperty.id);
-      showToast(successOfflineMsg);
-    };
-
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      await queueOffline();
-      return;
-    }
-
-    try {
-      const { data, error } = await supabase
-        .from('ledger_entries')
-        .upsert(payload, { onConflict: 'client_mutation_id' })
-        .select()
-        .single();
-      if (error) throw error;
-
-      const updatedRows = [data, ...ledger.filter((r) => r.id !== data.id)];
-      await cacheLedgerSnapshot(currentProperty.id, updatedRows);
-      const merged = await getCachedLedger(currentProperty.id);
-      setLedger(merged);
-      showToast(successOnlineMsg);
-    } catch (err) {
-      if (isNetworkFailure(err)) {
-        await queueOffline();
-        return;
-      }
-      throw err;
-    }
-  };
-
-  const handleStaffExpense = async (e) => {
-    e.preventDefault();
-    const amount = parseDigitsToNumber(staffExpForm.amount);
-    if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
-    const currentTodayIso = getLocalTodayIso();
-    const payload = {
-      property_id: currentProperty.id,
-      budget_id: activeStaffBudget?.id || null,
-      entry_type: 'expense',
-      category: staffExpForm.category,
-      amount,
-      entry_date: currentTodayIso,
-      notes: staffExpForm.notes.trim(),
-      client_mutation_id: createMutationId(),
-      created_by: session.user.id,
-    };
-
-    try {
-      await submitHybridLedgerExpense(
-        payload,
-        'Pengeluaran tercatat.',
-        'Offline: pengeluaran disimpan lokal & menunggu sync.'
-      );
-      setStaffExpForm((prev) => ({ ...prev, amount: '', notes: '' }));
-      setShowQuickModal(false);
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  };
-
-  const handleOperationalExpense = async (e) => {
-    e.preventDefault();
-    const amount = parseDigitsToNumber(opExpForm.amount);
-    if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
-    const payload = {
-      property_id: currentProperty.id,
-      unit_id: isKostProperty && opExpForm.unitId ? opExpForm.unitId : null,
-      entry_type: 'expense',
-      category: opExpForm.category,
-      amount,
-      entry_date: opExpForm.date,
-      notes: opExpForm.notes.trim(),
-      client_mutation_id: createMutationId(),
-      created_by: session.user.id,
-    };
-
-    try {
-      await submitHybridLedgerExpense(
-        payload,
-        'Pengeluaran operasional tercatat.',
-        'Offline: pengeluaran operasional disimpan lokal & menunggu sync.'
-      );
-      setOpExpForm((prev) => ({ ...prev, amount: '', unitId: '', notes: '' }));
-      setShowQuickModal(false);
-    } catch (err) {
-      showToast(`Gagal mencatat pengeluaran: ${err.message}`, 'error');
-    }
-  };
-
-  const handleRecordSalary = async (e) => {
-    e.preventDefault();
-    if (!isOwner) return showToast('Hanya owner yang bisa mencatat gaji staff.', 'error');
-    const amount = parseDigitsToNumber(salaryForm.amount);
-    if (!currentProperty || !session?.user?.id || !(amount > 0)) return;
-    try {
-      const staffLabel = salaryForm.staffId ? getMemberLabel(salaryForm.staffId) : '';
-      const rawNote = salaryForm.notes.trim();
-      const combinedNotes = [staffLabel ? `Gaji: ${staffLabel}` : 'Gaji Staff', rawNote]
-        .filter(Boolean)
-        .join(' • ');
-
-      const payload = {
-        property_id: currentProperty.id,
-        entry_type: 'expense',
-        category: 'gaji',
-        amount,
-        entry_date: salaryForm.date,
-        period_month: salaryForm.date ? `${salaryForm.date.slice(0, 7)}-01` : null,
-        notes: combinedNotes,
-        client_mutation_id: createMutationId(),
-        created_by: session.user.id,
-      };
-
-      await submitHybridLedgerExpense(
-        payload,
-        'Pembayaran gaji staff tercatat.',
-        'Offline: gaji disimpan lokal & menunggu sync.'
-      );
-      setSalaryForm((prev) => ({ ...prev, amount: '', notes: '' }));
-      setShowQuickModal(false);
-    } catch (err) {
-      showToast(`Gagal mencatat gaji: ${err.message}`, 'error');
-    }
-  };
-
-  const handleTopUp = async (e) => {
-    e.preventDefault();
-    if (isOffline || (typeof navigator !== 'undefined' && !navigator.onLine)) {
-      return showToast(
-        'Top-up petty cash membutuhkan koneksi internet agar perhitungan carryover akurat.',
-        'error'
-      );
-    }
-    const amount = parseDigitsToNumber(topUpForm.amount);
-    if (!currentProperty || !topUpForm.staffId || !(amount > 0)) return;
-    try {
-      const { error } = await supabase.rpc('top_up_staff_budget', {
-        p_property_id: currentProperty.id,
-        p_staff_user_id: topUpForm.staffId.trim(),
-        p_allocated_amount: amount,
-        p_notes: topUpForm.notes.trim(),
-        p_ignore_carryover: topUpForm.ignoreCarryover,
-      });
-      if (error) throw error;
-      setTopUpForm((prev) => ({ ...prev, amount: '', notes: '', ignoreCarryover: false }));
-      setShowTopUpForm(false);
-      showToast('Top-up budget berhasil.');
-      loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  };
-
-  const handleAddOrUpdateMember = async (e) => {
-    e.preventDefault();
-    if (!currentProperty || !memberUserId.trim()) return;
-    const cleanId = memberUserId.trim();
-    if (cleanId === session?.user?.id && memberRole !== 'owner') {
-      return showToast('Akun owner tidak bisa diubah menjadi staff/manager.', 'error');
-    }
-    const isOwnerRole = memberRole === 'owner';
-    try {
-      const { error } = await supabase.from('property_members').upsert(
-        {
-          property_id: currentProperty.id,
-          user_id: cleanId,
-          role: memberRole,
-          can_view_ledger: isOwnerRole ? true : memberCanViewLedger,
-          can_manage_ledger: isOwnerRole ? true : memberCanManageLedger,
-          can_edit_rates: isOwnerRole ? true : memberCanEditRates,
-          is_active: true,
-        },
-        { onConflict: 'property_id,user_id' }
-      );
-      if (error) throw error;
-      setMemberUserId('');
-      showToast('Anggota tim disimpan.');
-      loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  };
-
-  const handleToggleMemberField = async (member, patch) => {
-    try {
-      const { error } = await supabase
-        .from('property_members')
-        .update(patch)
-        .eq('id', member.id)
-        .eq('property_id', currentProperty.id);
-      if (error) throw error;
-      showToast('Otorisasi anggota diperbarui.');
-      loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  };
-
-  const handleRemoveMember = async (member) => {
-    if (!session?.user?.id || member.user_id === session.user.id) {
-      return showToast('Tidak bisa menghapus akun owner sendiri.', 'error');
-    }
-    try {
-      const { error } = await supabase
-        .from('property_members')
-        .delete()
-        .eq('id', member.id)
-        .eq('property_id', currentProperty.id);
-      if (error) throw error;
-      showToast('Anggota dihapus dari properti.');
-      loadPropertyData(currentProperty.id);
-    } catch (err) {
-      showToast(err.message, 'error');
-    }
-  };
-
-  if (!authReady) {
+  if (!authReady || !session) {
     return (
-      <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center text-[15px] text-slate-500">
-        Memuat Data Nginep...
-      </div>
-    );
-  }
-
-  if (isRecoveryMode) {
-    return (
-      <div className="min-h-[100dvh] overflow-x-hidden bg-slate-50 sm:bg-slate-200/70 flex items-center justify-center p-4 safe-top safe-bottom font-sans text-slate-900">
-        <form
-          onSubmit={handleCompleteRecoveryPassword}
-          className="w-full sm:max-w-sm bg-white rounded-3xl shadow-xl border border-slate-200/80 p-6 space-y-5"
-        >
-          <div className="flex flex-col items-center text-center space-y-2">
-            <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600">
-              <Icons.Building size={28} />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900">Atur Password Baru</h1>
-              <p className="text-[13px] text-slate-500 mt-1">
-                Masukkan password baru untuk memulihkan akun Anda.
-              </p>
-            </div>
-          </div>
-
-          {toast && (
-            <div
-              className={`text-[13px] p-3 rounded-xl border ${
-                toast.tone === 'error'
-                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              }`}
-            >
-              {toast.message}
-            </div>
-          )}
-
-          <div className="space-y-3">
-            <input
-              type="password"
-              required
-              minLength={6}
-              placeholder="Password baru (min. 6 karakter)"
-              value={recoveryPassword}
-              onChange={(e) => setRecoveryPassword(e.target.value)}
-              className="w-full border border-slate-200 bg-slate-50 rounded-xl px-4 py-3 text-[15px] outline-none focus:bg-white focus:border-slate-400"
-            />
-            <input
-              type="password"
-              required
-              minLength={6}
-              placeholder="Konfirmasi password baru"
-              value={recoveryConfirmPassword}
-              onChange={(e) => setRecoveryConfirmPassword(e.target.value)}
-              className="w-full border border-slate-200 bg-slate-50 rounded-xl px-4 py-3 text-[15px] outline-none focus:bg-white focus:border-slate-400"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={authBusy}
-            className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl py-3 text-[15px] font-bold disabled:opacity-60"
-          >
-            {authBusy ? 'Menyimpan...' : 'Simpan Password Baru'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setIsRecoveryMode(false);
-              setAuthMode('login');
-            }}
-            className="w-full text-[13px] text-slate-600 font-medium underline"
-          >
-            Kembali ke halaman masuk
-          </button>
-        </form>
-      </div>
-    );
-  }
-
-  if (!session) {
-    return (
-      <div className="min-h-[100dvh] overflow-x-hidden bg-slate-50 sm:bg-slate-200/70 flex items-center justify-center p-4 safe-top safe-bottom font-sans text-slate-900">
-        <form
-          onSubmit={authMode === 'forgot' ? handleForgotPassword : handleAuth}
-          className="w-full sm:max-w-sm bg-white rounded-3xl shadow-xl border border-slate-200/80 p-6 space-y-5"
-        >
-          <div className="flex flex-col items-center text-center space-y-2">
-            <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600">
-              <Icons.Building size={28} />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900">Nginep</h1>
-              <p className="text-[13px] text-slate-500 mt-1">
-                {authMode === 'login'
-                  ? 'Masuk ke akun pengelola / staff'
-                  : authMode === 'register'
-                    ? 'Daftar akun pengelola baru'
-                    : 'Kirim tautan reset password ke email'}
-              </p>
-            </div>
-          </div>
-
-          {toast && (
-            <div
-              className={`text-[13px] p-3 rounded-xl border ${
-                toast.tone === 'error'
-                  ? 'bg-rose-50 text-rose-700 border-rose-200'
-                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              }`}
-            >
-              {toast.message}
-            </div>
-          )}
-
-          <div className="space-y-3">
-            <input
-              type="email"
-              required
-              placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full border border-slate-200 bg-slate-50 rounded-xl px-4 py-3 text-[15px] outline-none focus:bg-white focus:border-slate-400"
-            />
-            {authMode !== 'forgot' && (
-              <input
-                type="password"
-                required
-                placeholder="Password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full border border-slate-200 bg-slate-50 rounded-xl px-4 py-3 text-[15px] outline-none focus:bg-white focus:border-slate-400"
-              />
-            )}
-          </div>
-
-          <button
-            type="submit"
-            disabled={authBusy}
-            className="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-xl py-3 text-[15px] font-bold disabled:opacity-60"
-          >
-            {authBusy
-              ? 'Memproses...'
-              : authMode === 'login'
-                ? 'Masuk'
-                : authMode === 'register'
-                  ? 'Daftar'
-                  : 'Kirim Link Reset'}
-          </button>
-
-          <div className="flex flex-col items-center gap-2">
-            {authMode === 'login' && (
-              <button
-                type="button"
-                onClick={() => setAuthMode('forgot')}
-                className="text-[13px] text-amber-700 font-semibold hover:underline"
-              >
-                Lupa password?
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setAuthMode(authMode === 'login' ? 'register' : 'login')}
-              className="w-full text-[13px] text-slate-600 font-medium underline"
-            >
-              {authMode === 'login'
-                ? 'Belum punya akun? Daftar'
-                : 'Sudah punya akun? Masuk'}
-            </button>
-          </div>
-        </form>
-      </div>
+      <AuthScreen
+        authReady={authReady}
+        isRecoveryMode={auth.isRecoveryMode}
+        setIsRecoveryMode={auth.setIsRecoveryMode}
+        authMode={auth.authMode}
+        setAuthMode={auth.setAuthMode}
+        email={auth.email}
+        setEmail={auth.setEmail}
+        password={auth.password}
+        setPassword={auth.setPassword}
+        recoveryPassword={auth.recoveryPassword}
+        setRecoveryPassword={auth.setRecoveryPassword}
+        recoveryConfirmPassword={auth.recoveryConfirmPassword}
+        setRecoveryConfirmPassword={auth.setRecoveryConfirmPassword}
+        authBusy={auth.authBusy}
+        toast={toast}
+        onAuthSubmit={auth.handleAuth}
+        onForgotPassword={auth.handleForgotPassword}
+        onCompleteRecoveryPassword={auth.handleCompleteRecoveryPassword}
+      />
     );
   }
 
@@ -3613,932 +1766,69 @@ export default function App() {
     );
   };
 
-  const revenueChartCard = (
-    <div
-      onTouchStart={handleEarningTouchStart}
-      onTouchMove={handleEarningTouchMove}
-      onTouchEnd={handleEarningTouchEnd}
-      className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3 touch-pan-y overscroll-x-contain select-none"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-[15px] font-bold text-slate-800">Earning vs Expense</h2>
-          {activeEarningSummary.label && (
-            <button
-              type="button"
-              onClick={() => setSelectedRevenueMonthKey(null)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold"
-              title="Kembali ke bulan ini"
-            >
-              <span>{activeEarningSummary.label}</span>
-              <Icons.X size={11} />
-            </button>
-          )}
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => commitEarningStep(-1)}
-            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
-            title="Geser bulan sebelumnya"
-          >
-            <Icons.ChevronLeft size={16} />
-          </button>
-          <button
-            type="button"
-            onClick={() => commitEarningStep(1)}
-            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
-            title="Geser bulan berikutnya"
-          >
-            <Icons.ChevronRight size={16} />
-          </button>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px] text-slate-600">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
-          <span>Paid:</span>
-          <strong className="text-slate-900 tabular-nums">
-            {displayMoney(activeEarningSummary.paid)}
-          </strong>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-200" />
-          <span>Upcoming:</span>
-          <strong className="text-slate-900 tabular-nums">
-            {displayMoney(activeEarningSummary.upcoming)}
-          </strong>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-2.5 h-2.5 rounded-sm bg-rose-500" />
-          <span>Expense:</span>
-          <strong className="text-rose-700 tabular-nums">
-            {displayMoney(activeEarningSummary.expense)}
-          </strong>
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span>Balance:</span>
-          <strong
-            className={`tabular-nums ${
-              activeEarningSummary.balance >= 0 ? 'text-emerald-700' : 'text-rose-700'
-            }`}
-          >
-            {activeEarningSummary.balance > 0 ? '+' : ''}
-            {displayMoney(activeEarningSummary.balance)}
-          </strong>
-        </span>
-        {(revenueChartOffset !== 0 || selectedRevenueMonthKey) && (
-          <button
-            type="button"
-            onClick={() => {
-              setRevenueChartOffset(0);
-              setSelectedRevenueMonthKey(null);
-            }}
-            className="ml-auto text-[11px] font-semibold text-amber-700 hover:underline"
-          >
-            Bulan ini
-          </button>
-        )}
-      </div>
-
-      <div ref={earningContainerRef} className="pt-3 overflow-hidden border-b border-slate-100">
-        <div
-          ref={earningTrackRef}
-          style={{
-            width: '140%',
-            willChange: 'transform',
-          }}
-          className="flex items-end h-48 pb-2"
-        >
-          {revenueChartData.months.map((m) => {
-            const earningTotal = m.paid + m.upcoming;
-            const earningPct = Math.round((earningTotal / revenueChartData.maxTotal) * 100);
-            const expensePct = Math.round((m.expense / revenueChartData.maxTotal) * 100);
-            const paidPct = earningTotal > 0 ? (m.paid / earningTotal) * 100 : 0;
-            const upcomingPct = earningTotal > 0 ? (m.upcoming / earningTotal) * 100 : 0;
-            const isSelected = activeChartMonthKey === m.key;
-
-            return (
-              <button
-                key={m.key}
-                type="button"
-                onClick={() => {
-                  if (earningSwipeRef.current.swiped) {
-                    earningSwipeRef.current.swiped = false;
-                    return;
-                  }
-                  setSelectedRevenueMonthKey((prev) => (prev === m.key ? null : m.key));
-                }}
-                style={{ width: '14.285714%' }}
-                className={`shrink-0 flex flex-col items-center justify-end h-full gap-1 min-w-0 rounded-xl px-0.5 py-1.5 transition ${
-                  isSelected
-                    ? 'bg-emerald-50/70 ring-1 ring-inset ring-emerald-400/50'
-                    : 'hover:bg-slate-50'
-                }`}
-                title={`Lihat balance ${m.label} ${m.yearShort}`}
-              >
-                <div className="flex flex-col items-center leading-tight w-full">
-                  <span className="text-[9px] font-bold text-emerald-700 tabular-nums truncate w-full text-center">
-                    {earningTotal > 0 ? (hideAmounts ? '•••' : formatCompactRp(earningTotal)) : '-'}
-                  </span>
-                  <span className="text-[9px] font-bold text-rose-600 tabular-nums truncate w-full text-center">
-                    {m.expense > 0 ? (hideAmounts ? '-•••' : `-${formatCompactRp(m.expense)}`) : '-'}
-                  </span>
-                </div>
-
-                <div className="w-full flex-1 flex items-end justify-center gap-1 min-h-[76px] px-0.5">
-                  <div
-                    style={{ height: earningTotal > 0 ? `${Math.max(8, earningPct)}%` : '3px' }}
-                    className="w-3 sm:w-3.5 rounded-t-md overflow-hidden flex flex-col-reverse bg-slate-100"
-                  >
-                    {m.paid > 0 && (
-                      <div style={{ height: `${paidPct}%` }} className="w-full bg-emerald-500" />
-                    )}
-                    {m.upcoming > 0 && (
-                      <div style={{ height: `${upcomingPct}%` }} className="w-full bg-emerald-200" />
-                    )}
-                  </div>
-                  <div
-                    style={{ height: m.expense > 0 ? `${Math.max(8, expensePct)}%` : '3px' }}
-                    className="w-3 sm:w-3.5 rounded-t-md overflow-hidden flex flex-col-reverse bg-slate-100"
-                  >
-                    {m.expense > 0 && <div className="w-full h-full bg-rose-500" />}
-                  </div>
-                </div>
-
-                <div
-                  className={`text-[11px] leading-none font-bold truncate ${
-                    isSelected
-                      ? 'text-emerald-700 underline underline-offset-2'
-                      : m.isCurrent
-                        ? 'text-slate-900'
-                        : 'text-slate-400'
-                  }`}
-                >
-                  {m.label} {m.yearShort}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-
-  const scheduleCalendarContent = (
-    <div className="space-y-4">
-      <div
-        ref={calContainerRef}
-        onTouchStart={handleCalendarTouchStart}
-        onTouchMove={handleCalendarTouchMove}
-        onTouchEnd={handleCalendarTouchEnd}
-        className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 space-y-3 touch-pan-y overscroll-x-contain select-none overflow-hidden"
-      >
-        {isKostProperty && units.length > 0 && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            <button
-              type="button"
-              onClick={() => setCalendarUnitFilter('all')}
-              className={`px-3 py-1.5 rounded-full text-[13px] font-bold whitespace-nowrap ${
-                calendarUnitFilter === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              Semua kamar
-            </button>
-            {units.map((u) => (
-              <button
-                key={u.id}
-                type="button"
-                onClick={() => setCalendarUnitFilter(u.id)}
-                className={`px-3 py-1.5 rounded-full text-[13px] font-bold whitespace-nowrap ${
-                  calendarUnitFilter === u.id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'
-                }`}
-              >
-                {u.name}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="overflow-hidden">
-          <div
-            ref={calTrackRef}
-            style={{
-              transform: 'translate3d(-33.333333%, 0, 0)',
-              willChange: 'transform',
-            }}
-            className="flex w-[300%]"
-          >
-            {[prevCalendarMeta, calendarMeta, nextCalendarMeta].map((meta, idx) => (
-              <MonthGridPanel
-                key={`${meta.year}-${meta.month}-${idx}`}
-                meta={meta}
-                filteredCalendarBookings={filteredCalendarBookings}
-                selectedCalendarDate={selectedCalendarDate}
-                onSelectDate={(iso) => setSelectedCalendarDate((prev) => (prev === iso ? '' : iso))}
-                canEditBookings={canEditBookings}
-                onEditBooking={openEditBookingModal}
-                onPrevMonth={() => commitMonthStep(-1)}
-                onNextMonth={() => commitMonthStep(1)}
-              />
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <h3 className="text-[15px] font-bold text-slate-800 capitalize truncate">
-              Daftar Reservasi {calendarMeta.label}
-            </h3>
-            {selectedCalendarDate && (
-              <button
-                type="button"
-                onClick={() => setSelectedCalendarDate('')}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-900 text-white text-[11px] font-bold shrink-0"
-              >
-                <span>Tgl {selectedCalendarDate.slice(-2)}</span>
-                <Icons.X size={12} />
-              </button>
-            )}
-          </div>
-          <span className="text-[13px] text-slate-400 shrink-0">{displayedMonthBookings.length} data</span>
-        </div>
-
-        {displayedMonthBookings.length === 0 ? (
-          <p className="text-[15px] text-slate-400 py-4 text-center">
-            {selectedCalendarDate
-              ? 'Tidak ada reservasi yang menyentuh tanggal ini.'
-              : 'Belum ada reservasi pada bulan ini.'}
-          </p>
-        ) : (
-          <ul className="divide-y divide-slate-100 text-[15px]">
-            {displayedMonthBookings.map((b) => renderBookingRow(b, false))}
-          </ul>
-        )}
-      </div>
-    </div>
-  );
-
-  const recentLedgerCard = (
-    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-[15px] font-bold text-slate-800">Transaksi Terakhir</h2>
-          <p className="text-[11px] text-slate-400">
-            Bulan {activeChartMonthLabel} • {groupedRecentByCategory.totalCount} transaksi
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => handleSelectTab('history')}
-          className="text-[13px] font-semibold text-amber-700 hover:underline shrink-0"
-        >
-          Lihat semua →
-        </button>
-      </div>
-
-      {groupedRecentByCategory.groups.length === 0 ? (
-        <div className="py-5 text-center space-y-1.5">
-          <p className="text-[14px] text-slate-400">
-            Belum ada transaksi pada bulan {activeChartMonthLabel}.
-          </p>
-          <button
-            type="button"
-            onClick={() => handleSelectTab('history')}
-            className="text-[12px] font-semibold text-amber-700 hover:underline"
-          >
-            Buka Riwayat bulan lainnya →
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-2.5">
-          {groupedRecentByCategory.groups.map((group) => {
-            const pct = Math.max(
-              6,
-              Math.round((group.total / groupedRecentByCategory.maxTotal) * 100)
-            );
-            return (
-              <div
-                key={group.key}
-                className={`rounded-2xl border p-3 space-y-2 ${group.theme.cardBg}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${group.theme.dot}`} />
-                    <span
-                      className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full border shrink-0 ${group.theme.badge}`}
-                    >
-                      {group.theme.label}
-                    </span>
-                    <span className="text-[11px] font-semibold text-slate-500 shrink-0">
-                      {group.items.length}x
-                    </span>
-                  </div>
-                  <div className={`text-[14px] font-extrabold tabular-nums shrink-0 ${group.theme.amount}`}>
-                    {group.isIncome ? '+' : '-'}
-                    {displayMoney(group.total)}
-                  </div>
-                </div>
-
-                <div className="h-1.5 w-full rounded-full bg-white/80 overflow-hidden">
-                  <div
-                    style={{ width: `${pct}%` }}
-                    className={`h-full rounded-full transition-all duration-300 ${group.theme.bar}`}
-                  />
-                </div>
-
-                <ul className="divide-y divide-slate-200/60">
-                  {group.items.map((e) => (
-                    <li
-                      key={e.id}
-                      className="py-1.5 first:pt-0.5 last:pb-0 flex items-center justify-between gap-2 text-[12px]"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-semibold text-slate-800 truncate flex items-center gap-1.5">
-                          <span className="truncate">{e.notes || group.theme.label}</span>
-                          {e._sync_status === 'pending' && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold shrink-0">
-                              Pending Sync
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-500 truncate">
-                          {formatDate(e.entry_date)} • {getMemberLabel(e.created_by)}
-                        </div>
-                      </div>
-                      <span
-                        className={`font-bold tabular-nums shrink-0 ${
-                          group.isIncome ? 'text-emerald-700' : 'text-slate-700'
-                        }`}
-                      >
-                        {displayMoney(e.amount)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
+  const scheduleTabElement = (
+    <ScheduleTab
+      calContainerRef={calContainerRef}
+      calTrackRef={calTrackRef}
+      onCalendarTouchStart={handleCalendarTouchStart}
+      onCalendarTouchMove={handleCalendarTouchMove}
+      onCalendarTouchEnd={handleCalendarTouchEnd}
+      isKostProperty={isKostProperty}
+      units={units}
+      calendarUnitFilter={calendarUnitFilter}
+      onChangeCalendarUnitFilter={setCalendarUnitFilter}
+      prevCalendarMeta={prevCalendarMeta}
+      calendarMeta={calendarMeta}
+      nextCalendarMeta={nextCalendarMeta}
+      filteredCalendarBookings={filteredCalendarBookings}
+      selectedCalendarDate={selectedCalendarDate}
+      onSelectCalendarDate={(iso) => setSelectedCalendarDate((prev) => (prev === iso ? '' : iso))}
+      canEditBookings={canEditBookings}
+      onEditBooking={openEditBookingModal}
+      onCommitMonthStep={commitMonthStep}
+      onClearSelectedDate={() => setSelectedCalendarDate('')}
+      displayedMonthBookings={displayedMonthBookings}
+      renderBookingRow={renderBookingRow}
+    />
   );
 
   const visibleHistoryCategories = showAllHistoryCategories
     ? historyCategoryChartData.items
     : historyCategoryChartData.items.slice(0, 6);
 
-  const historyTabContent = (
-    <div className="space-y-3.5">
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="text-[14px] font-bold text-slate-800">Ringkasan Anggota</h2>
-            <p className="text-[11px] text-slate-400">
-              {historyPeriod === 'month'
-                ? `Bulan ${currentMonthLabel}`
-                : historyPeriod === 'ytd'
-                  ? `Tahun ${currentYear} (YTD)`
-                  : 'Semua waktu'}{' '}
-              • {periodScopedLedger.length} transaksi
-            </p>
-          </div>
-          <div className="flex items-center bg-slate-100 p-0.5 rounded-xl shrink-0">
-            {[
-              { id: 'month', label: 'Bulan' },
-              { id: 'ytd', label: 'YTD' },
-              { id: 'all', label: 'All' },
-            ].map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => {
-                  setHistoryPeriod(p.id);
-                  setHistoryCategoryFilter(null);
-                }}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
-                  historyPeriod === p.id
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {memberHistorySummary.length === 0 ? (
-          <p className="text-[13px] text-slate-400 text-center py-2">
-            Belum ada transaksi pada periode ini.
-          </p>
-        ) : (
-          <div className="space-y-1.5">
-            {memberHistorySummary.map((m) => {
-              const active = historyMemberFilter === m.userId;
-              return (
-                <button
-                  key={m.userId}
-                  type="button"
-                  onClick={() => {
-                    setHistoryMemberFilter((prev) => (prev === m.userId ? 'all' : m.userId));
-                    setHistoryCategoryFilter(null);
-                  }}
-                  className={`w-full text-left rounded-xl border px-3 py-2 flex items-center justify-between gap-2 transition ${
-                    active
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-slate-50/70 border-slate-200/70 hover:bg-slate-100/80 text-slate-900'
-                  }`}
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className="text-[13px] font-bold truncate">{m.label}</span>
-                      <span
-                        className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full border shrink-0 ${
-                          active
-                            ? 'bg-white/15 text-white border-white/25'
-                            : getRoleBadgeStyle(m.role)
-                        }`}
-                      >
-                        {m.role}
-                      </span>
-                    </div>
-                    <div
-                      className={`text-[11px] truncate ${
-                        active ? 'text-slate-300' : 'text-slate-500'
-                      }`}
-                    >
-                      {m.count} transaksi • {m.topCategories.join(', ')}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0 space-y-0.5 text-[11px] tabular-nums font-bold">
-                    {m.income > 0 && (
-                      <div className={active ? 'text-emerald-300' : 'text-emerald-600'}>
-                        +{displayCompactMoney(m.income)}
-                      </div>
-                    )}
-                    {m.expense > 0 && (
-                      <div className={active ? 'text-rose-300' : 'text-rose-600'}>
-                        -{displayCompactMoney(m.expense)}
-                      </div>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {historyMemberFilter !== 'all' && (
-          <div className="flex items-center justify-between pt-1 text-[11px]">
-            <span className="text-slate-500">
-              Filter aktif: <strong className="text-slate-800">{getMemberLabel(historyMemberFilter)}</strong>
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setHistoryMemberFilter('all');
-                setHistoryCategoryFilter(null);
-              }}
-              className="font-bold text-amber-700 hover:underline"
-            >
-              Reset
-            </button>
-          </div>
-        )}
-      </div>
-
-      {!isStaff && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            {[
-              { id: 'all', label: 'Semua' },
-              { id: 'income', label: 'Masuk' },
-              { id: 'expense', label: 'Keluar' },
-            ].map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => {
-                  setHistoryFilter(f.id);
-                  setHistoryCategoryFilter(null);
-                }}
-                className={`px-3.5 py-1.5 rounded-full text-[13px] font-bold transition ${
-                  historyFilter === f.id
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-          <span className="text-[13px] text-slate-400 tabular-nums">
-            {groupedHistory.shownCount}/{filteredLedger.length}
-          </span>
-        </div>
-      )}
-
-      {historyCategoryChartData.items.length > 0 && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-[14px] font-bold text-slate-800">Grafik per Kategori</h3>
-              <p className="text-[11px] text-slate-400">
-                Ketuk batang untuk melihat transaksi kategori
-              </p>
-            </div>
-            {historyCategoryFilter && (
-              <button
-                type="button"
-                onClick={() => setHistoryCategoryFilter(null)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900 text-white text-[11px] font-bold shrink-0"
-              >
-                <span>Reset</span>
-                <Icons.X size={11} />
-              </button>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
-            {visibleHistoryCategories.map((cat) => {
-              const active = historyCategoryFilter === cat.key;
-              const pctOfMax = Math.max(
-                4,
-                Math.round((cat.total / historyCategoryChartData.maxTotal) * 100)
-              );
-              const pctOfGrand =
-                historyCategoryChartData.grandTotal > 0
-                  ? Math.round((cat.total / historyCategoryChartData.grandTotal) * 100)
-                  : 0;
-
-              return (
-                <button
-                  key={cat.key}
-                  type="button"
-                  onClick={() =>
-                    setHistoryCategoryFilter((prev) => (prev === cat.key ? null : cat.key))
-                  }
-                  className={`w-full text-left rounded-xl border px-3 py-2 space-y-1.5 transition ${
-                    active
-                      ? `${cat.theme.cardBg} ring-2 ring-slate-900/15 border-slate-400`
-                      : 'bg-slate-50/60 border-slate-200/70 hover:bg-slate-100/70'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-[12px]">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${cat.theme.dot}`} />
-                      <span className="font-bold text-slate-900 truncate">
-                        {cat.theme.label}
-                      </span>
-                      <span className="text-[10px] font-semibold text-slate-500 shrink-0">
-                        {cat.count}x • {pctOfGrand}%
-                      </span>
-                    </div>
-                    <span className={`font-bold tabular-nums shrink-0 ${cat.theme.amount}`}>
-                      {cat.isIncome ? '+' : '-'}
-                      {displayCompactMoney(cat.total)}
-                    </span>
-                  </div>
-                  <div className="h-2 w-full rounded-full bg-white border border-slate-200/60 overflow-hidden">
-                    <div
-                      style={{ width: `${pctOfMax}%` }}
-                      className={`h-full rounded-full transition-all duration-300 ${cat.theme.bar}`}
-                    />
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {historyCategoryChartData.items.length > 6 && (
-            <button
-              type="button"
-              onClick={() => setShowAllHistoryCategories((v) => !v)}
-              className="w-full py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[12px] font-bold text-slate-700 transition"
-            >
-              {showAllHistoryCategories
-                ? 'Tampilkan lebih ringkas'
-                : `Lihat semua kategori (${historyCategoryChartData.items.length})`}
-            </button>
-          )}
-        </div>
-      )}
-
-      {activeCategoryMeta && (
-        <div
-          className={`rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] ${activeCategoryMeta.theme.cardBg}`}
-        >
-          <div className="min-w-0">
-            <span className="text-slate-600">Menampilkan: </span>
-            <strong className="text-slate-900">{activeCategoryMeta.theme.label}</strong>
-            <span className="text-slate-500"> ({activeCategoryMeta.count} transaksi)</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <span className={`font-extrabold tabular-nums ${activeCategoryMeta.theme.amount}`}>
-              {activeCategoryMeta.isIncome ? '+' : '-'}
-              {displayMoney(activeCategoryMeta.total)}
-            </span>
-            <button
-              type="button"
-              onClick={() => setHistoryCategoryFilter(null)}
-              className="p-1 rounded-lg bg-white/80 text-slate-600 hover:text-slate-900 border border-slate-200/70"
-              title="Hapus filter kategori"
-            >
-              <Icons.X size={13} />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {groupedHistory.groups.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 text-center text-[15px] text-slate-400">
-          Belum ada transaksi.
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {groupedHistory.groups.map((group) => (
-            <div
-              key={group.key}
-              className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden"
-            >
-              <div className="px-4 py-2 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  {group.label}
-                </span>
-                <span className="text-xs text-slate-400">{group.items.length} item</span>
-              </div>
-
-              <ul className="divide-y divide-slate-100 px-4 text-[15px]">
-                {group.items.map((e) => {
-                  const isIncome = e.entry_type === 'rent_in' || e.entry_type === 'deposit_in';
-                  const categoryLabel = e.category || e.entry_type;
-                  const isCreator = e.created_by === session.user.id;
-                  const isPending = e._sync_status === 'pending';
-                  const expired = isOlderThanOneMonth(e);
-                  const editedText = getEditedLabel(e);
-
-                  return (
-                    <li key={e.id} className="py-3.5 space-y-1.5">
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span
-                              className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full border shrink-0 ${getCategoryBadgeStyle(
-                                categoryLabel,
-                                isIncome
-                              )}`}
-                            >
-                              {categoryLabel}
-                            </span>
-                            {isPending && (
-                              <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">
-                                Pending Sync
-                              </span>
-                            )}
-                            <span className="text-xs text-slate-400 truncate">
-                              {formatDate(e.entry_date)}
-                            </span>
-                          </div>
-                          {e.notes && (
-                            <div className="font-semibold text-slate-900 text-[14px] break-words">
-                              {e.notes}
-                            </div>
-                          )}
-                        </div>
-                        <div
-                          className={`font-bold tabular-nums shrink-0 ${
-                            isIncome ? 'text-emerald-600' : 'text-rose-600'
-                          }`}
-                        >
-                          {isIncome ? '+' : '-'}
-                          {displayMoney(e.amount)}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-                        <div className="min-w-0 truncate">
-                          <span>Oleh {getMemberLabel(e.created_by)}</span>
-                          {editedText && <span className="text-amber-700"> • {editedText}</span>}
-                        </div>
-
-                        {isPending ? (
-                          <button
-                            type="button"
-                            disabled={syncingQueue}
-                            onClick={() => handleDiscardPendingEntry(e)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200/70 text-[11px] font-bold disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-                            title="Buang transaksi Pending Sync dari antrean lokal"
-                          >
-                            <Icons.Trash2 size={13} />
-                            <span>Buang</span>
-                          </button>
-                        ) : (
-                          isCreator && (
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => openEditEntryModal(e)}
-                                className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
-                                title="Edit transaksi"
-                              >
-                                <Icons.Edit size={15} />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={expired}
-                                onClick={() => handleDeleteLedgerEntry(e)}
-                                className="p-2 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-40 disabled:cursor-not-allowed"
-                                title={
-                                  expired
-                                    ? 'Tutup buku (> 1 bulan), tidak bisa dihapus'
-                                    : 'Hapus transaksi'
-                                }
-                              >
-                                <Icons.Trash2 size={15} />
-                              </button>
-                            </div>
-                          )
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
-
-          {groupedHistory.remainingCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setHistoryVisibleCount((prev) => prev + 20)}
-              className="w-full py-3 rounded-2xl border border-slate-200 bg-white text-[14px] font-bold text-slate-700 hover:bg-slate-50 transition"
-            >
-              Muat lebih banyak ({groupedHistory.remainingCount} tersisa)
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-
-  const teamManageSectionContent = (
-    <div className="space-y-3.5">
-      {isOwner && (
-        <form
-          onSubmit={handleAddOrUpdateMember}
-          className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-bold text-slate-800">Undang / Atur Anggota Tim</h2>
-            <button
-              type="button"
-              onClick={() => setManageMode(null)}
-              className="text-[13px] font-semibold text-slate-500 hover:text-slate-800"
-            >
-              Tutup
-            </button>
-          </div>
-          <input
-            required
-            value={memberUserId}
-            onChange={(e) => setMemberUserId(e.target.value)}
-            placeholder="UUID user_id (dari Supabase Auth)"
-            className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[13px]"
-          />
-          <select
-            value={memberRole}
-            onChange={(e) => {
-              const nextRole = e.target.value;
-              setMemberRole(nextRole);
-              if (nextRole === 'staff') {
-                setMemberCanViewLedger(false);
-                setMemberCanManageLedger(false);
-                setMemberCanEditRates(false);
-              } else if (nextRole === 'manager') {
-                setMemberCanViewLedger(true);
-                setMemberCanManageLedger(true);
-                setMemberCanEditRates(false);
-              }
-            }}
-            className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-          >
-            <option value="staff">Staff (Operasional & Budget Pribadi)</option>
-            <option value="manager">Manager (Koordinator)</option>
-            <option value="owner">Owner (Akses Penuh)</option>
-          </select>
-
-          {memberRole !== 'owner' && (
-            <div className="grid grid-cols-3 gap-2 text-[13px] text-slate-700">
-              <label className="flex items-center gap-1.5 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                <input
-                  type="checkbox"
-                  checked={memberCanViewLedger}
-                  onChange={(e) => setMemberCanViewLedger(e.target.checked)}
-                />
-                Lihat Kas
-              </label>
-              <label className="flex items-center gap-1.5 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                <input
-                  type="checkbox"
-                  checked={memberCanManageLedger}
-                  onChange={(e) => setMemberCanManageLedger(e.target.checked)}
-                />
-                Kelola Kas
-              </label>
-              <label className="flex items-center gap-1.5 bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                <input
-                  type="checkbox"
-                  checked={memberCanEditRates}
-                  onChange={(e) => setMemberCanEditRates(e.target.checked)}
-                />
-                Ubah Tarif
-              </label>
-            </div>
-          )}
-
-          <button className="w-full bg-slate-900 text-white rounded-xl py-3 text-[15px] font-bold">
-            Simpan Anggota & Otorisasi
-          </button>
-        </form>
-      )}
-
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-2.5">
-        <h2 className="text-[15px] font-bold text-slate-800">
-          Daftar Anggota ({propertyMembers.length})
-        </h2>
-        <ul className="divide-y divide-slate-100 text-[15px] space-y-2.5">
-          {propertyMembers.map((m) => (
-            <li key={m.id} className="pt-3 first:pt-0 space-y-2">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-bold text-slate-900 truncate">{getMemberLabel(m.user_id)}</div>
-                  <div className="text-xs text-slate-500 uppercase">
-                    {m.role} • {m.is_active ? 'Aktif' : 'Nonaktif'}
-                  </div>
-                </div>
-                {isOwner && m.user_id !== session.user.id && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleToggleMemberField(m, { is_active: !m.is_active })}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs"
-                    >
-                      {m.is_active ? 'Nonaktifkan' : 'Aktifkan'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveMember(m)}
-                      className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs"
-                    >
-                      Hapus
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {isOwner && m.role !== 'owner' && (
-                <div className="flex flex-wrap gap-3 text-[13px] text-slate-600">
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(m.can_view_ledger)}
-                      onChange={(e) =>
-                        handleToggleMemberField(m, { can_view_ledger: e.target.checked })
-                      }
-                    />
-                    Lihat Kas
-                  </label>
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(m.can_manage_ledger)}
-                      onChange={(e) =>
-                        handleToggleMemberField(m, { can_manage_ledger: e.target.checked })
-                      }
-                    />
-                    Kelola Kas
-                  </label>
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(m.can_edit_rates)}
-                      onChange={(e) =>
-                        handleToggleMemberField(m, { can_edit_rates: e.target.checked })
-                      }
-                    />
-                    Ubah Tarif
-                  </label>
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
+  const historyTabElement = (
+    <HistoryTab
+      currentUserId={session.user.id}
+      isStaff={isStaff}
+      isPropertyFrozen={isPropertyFrozen}
+      syncingQueue={syncingQueue}
+      currentMonthLabel={currentMonthLabel}
+      currentYear={currentYear}
+      historyPeriod={historyPeriod}
+      setHistoryPeriod={setHistoryPeriod}
+      periodScopedLedger={periodScopedLedger}
+      memberHistorySummary={memberHistorySummary}
+      historyMemberFilter={historyMemberFilter}
+      setHistoryMemberFilter={setHistoryMemberFilter}
+      historyCategoryFilter={historyCategoryFilter}
+      setHistoryCategoryFilter={setHistoryCategoryFilter}
+      historyFilter={historyFilter}
+      setHistoryFilter={setHistoryFilter}
+      filteredLedger={filteredLedger}
+      groupedHistory={groupedHistory}
+      historyCategoryChartData={historyCategoryChartData}
+      visibleHistoryCategories={visibleHistoryCategories}
+      showAllHistoryCategories={showAllHistoryCategories}
+      setShowAllHistoryCategories={setShowAllHistoryCategories}
+      activeCategoryMeta={activeCategoryMeta}
+      getMemberLabel={getMemberLabel}
+      displayMoney={displayMoney}
+      displayCompactMoney={displayCompactMoney}
+      onDiscardPendingEntry={handleDiscardPendingEntry}
+      onOpenEditEntry={openEditEntryModal}
+      onDeleteLedgerEntry={handleDeleteLedgerEntry}
+      onLoadMore={() => setHistoryVisibleCount((prev) => prev + 20)}
+    />
   );
 
   const isEditingBookingDatePickerOpen = datePickerOpen && datePickerTarget === 'edit';
@@ -4554,10 +1844,6 @@ export default function App() {
   const payingSummary = payingBooking
     ? getBookingPaymentSummary(payingBooking)
     : { list: [], paidRent: 0, remaining: 0, total: 0 };
-
-  const checkoutDepAmt = Number(checkoutDepositBooking?.deposit_amount || 0);
-  const checkoutDeductionAmt = parseDigitsToNumber(checkoutDepositForm.deductionAmount);
-  const checkoutAutoRefundAmt = Math.max(0, checkoutDepAmt - checkoutDeductionAmt);
 
   return (
     <div className="h-[100dvh] w-full overflow-hidden bg-slate-50 sm:bg-slate-200/70 sm:py-4 flex justify-center items-center font-sans text-slate-900">
@@ -4677,7 +1963,7 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setAccountMenuOpen(false);
-                        supabase.auth.signOut();
+                        auth.signOut();
                       }}
                       className="w-full text-left px-4 py-2.5 border-t border-slate-100 text-rose-600 hover:bg-rose-50 font-semibold"
                     >
@@ -4696,6 +1982,7 @@ export default function App() {
               </span>
               {properties.map((p) => {
                 const active = p.id === selectedPropertyId;
+                const inactive = p.is_active === false;
                 return (
                   <button
                     key={p.id}
@@ -4704,13 +1991,22 @@ export default function App() {
                       setAccountPageOpen(false);
                       selectProperty(p.id);
                     }}
-                    className={`px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition ${
+                    className={`px-3.5 py-1.5 rounded-full text-[13px] font-semibold whitespace-nowrap transition flex items-center gap-1.5 ${
                       active
                         ? 'bg-slate-900 text-white shadow-sm'
                         : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    {p.name}
+                    <span>{p.name}</span>
+                    {inactive && (
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                          active ? 'bg-amber-400 text-slate-950' : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        Nonaktif
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -4802,49 +2098,29 @@ export default function App() {
             </div>
           )}
 
-          {conflictQueueItems.length > 0 && (
-            <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
-              <div className="text-[13px] font-bold text-amber-900">
-                {conflictQueueItems.length} transaksi gagal sync (conflict)
-              </div>
-              <ul className="space-y-2">
-                {conflictQueueItems.map((item) => (
-                  <li
-                    key={item.queue_id}
-                    className="bg-white rounded-xl border border-amber-200/80 p-2.5 flex items-center justify-between gap-2 text-[12px]"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-900 truncate">
-                        {item.payload?.notes || item.payload?.category || 'Transaksi'} •{' '}
-                        {formatRupiah(item.payload?.amount || 0)}
-                      </div>
-                      <div className="text-rose-700 truncate">
-                        {item.last_error || 'Konflik sinkronisasi'}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={syncingQueue}
-                        onClick={() => handleRetryConflictItem(item)}
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white font-bold disabled:opacity-40"
-                      >
-                        Retry
-                      </button>
-                      <button
-                        type="button"
-                        disabled={syncingQueue}
-                        onClick={() => handleDiscardConflictItem(item)}
-                        className="px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold disabled:opacity-40"
-                      >
-                        Buang
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+          {!accountPageOpen && currentProperty && isPropertyFrozen && (
+            <div className="bg-amber-50 border border-amber-200/80 text-amber-900 rounded-2xl px-4 py-3 text-[13px] flex items-center justify-between gap-2">
+              <span>
+                Unit <b>{currentProperty.name}</b> sedang <b>nonaktif (dibekukan)</b>. Riwayat tetap bisa dibaca, seluruh aktivitas tulis dikunci.
+              </span>
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => handleTogglePropertyActive(currentProperty)}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-bold text-[12px] shrink-0"
+                >
+                  Aktifkan
+                </button>
+              )}
             </div>
           )}
+
+          <SyncConflictBanner
+            items={conflictQueueItems}
+            syncing={syncingQueue}
+            onRetry={handleRetryConflictItem}
+            onDiscard={handleDiscardConflictItem}
+          />
 
           {toast && (
             <div
@@ -4867,299 +2143,98 @@ export default function App() {
               roleLabel={roleLabel}
               userId={session.user.id}
               onBack={() => setAccountPageOpen(false)}
-              onCopyUuid={handleCopyUuid}
-              profileFullName={profileFullName}
-              setProfileFullName={setProfileFullName}
-              profilePhone={profilePhone}
-              setProfilePhone={setProfilePhone}
-              savingProfile={savingProfile}
-              onSaveProfile={handleSaveProfile}
-              accountEmail={accountEmail}
-              setAccountEmail={setAccountEmail}
-              savingEmail={savingEmail}
-              onUpdateEmail={handleUpdateEmail}
-              newPassword={newPassword}
-              setNewPassword={setNewPassword}
-              confirmPassword={confirmPassword}
-              setConfirmPassword={setConfirmPassword}
-              savingPassword={savingPassword}
-              onUpdatePassword={handleUpdatePassword}
+              onCopyUuid={teamAccountBound.handleCopyUuid}
+              profileFullName={teamAccountBound.profileFullName}
+              setProfileFullName={teamAccountBound.setProfileFullName}
+              profilePhone={teamAccountBound.profilePhone}
+              setProfilePhone={teamAccountBound.setProfilePhone}
+              savingProfile={teamAccountBound.savingProfile}
+              onSaveProfile={teamAccountBound.handleSaveProfile}
+              accountEmail={teamAccountBound.accountEmail}
+              setAccountEmail={teamAccountBound.setAccountEmail}
+              savingEmail={teamAccountBound.savingEmail}
+              onUpdateEmail={teamAccountBound.handleUpdateEmail}
+              newPassword={teamAccountBound.newPassword}
+              setNewPassword={teamAccountBound.setNewPassword}
+              confirmPassword={teamAccountBound.confirmPassword}
+              setConfirmPassword={teamAccountBound.setConfirmPassword}
+              savingPassword={teamAccountBound.savingPassword}
+              onUpdatePassword={teamAccountBound.handleUpdatePassword}
             />
           )}
 
           {!accountPageOpen && !isStaff && manageMode === 'units' && (
-            <div className="space-y-4">
-              <form
-                onSubmit={handleCreateProperty}
-                className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3"
-              >
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-bold uppercase tracking-wide text-slate-600">
-                    Tambah Properti Baru
-                  </h2>
-                  {properties.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setManageMode(null)}
-                      className="text-[13px] font-semibold text-slate-500 hover:text-slate-800"
-                    >
-                      Tutup
-                    </button>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    value={propName}
-                    onChange={(e) => setPropName(e.target.value)}
-                    placeholder="Nama kost / vila"
-                    className="flex-1 border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-                  />
-                  <select
-                    value={propType}
-                    onChange={(e) => setPropType(e.target.value)}
-                    className="border border-slate-200 bg-slate-50 rounded-xl px-3 py-3 text-[15px]"
-                  >
-                    <option value="kost">Kost</option>
-                    <option value="villa">Vila</option>
-                  </select>
-                </div>
-                <button className="w-full bg-slate-900 text-white rounded-xl py-3 text-[15px] font-bold">
-                  Simpan Properti
-                </button>
-              </form>
-
-              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
-                <h2 className="text-[15px] font-bold text-slate-800">
-                  Daftar Properti ({properties.length})
-                </h2>
-                <ul className="divide-y divide-slate-100 text-[15px]">
-                  {properties.map((p) => {
-                    const isEditing = editingPropId === p.id;
-                    const isSelected = p.id === selectedPropertyId;
-                    return (
-                      <li key={p.id} className="py-3 space-y-2">
-                        {isEditing ? (
-                          <div className="flex items-center gap-2">
-                            <input
-                              value={editingPropName}
-                              onChange={(e) => setEditingPropName(e.target.value)}
-                              className="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-[15px]"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleSavePropertyName(p.id)}
-                              className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-[13px] font-bold"
-                            >
-                              Simpan
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingPropId(null)}
-                              className="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 text-[13px]"
-                            >
-                              Batal
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="font-bold text-slate-900 truncate flex items-center gap-2">
-                                <span className="truncate">{p.name}</span>
-                                {isSelected && (
-                                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-900 text-white shrink-0">
-                                    Aktif
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[13px] text-slate-500">
-                                {p.business_type === 'kost' ? 'Kost · Per Kamar' : 'Vila · Full Unit'}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              {!isSelected && (
-                                <button
-                                  type="button"
-                                  onClick={() => selectProperty(p.id)}
-                                  className="text-[13px] font-semibold text-amber-700 hover:text-amber-800 hover:underline px-1"
-                                >
-                                  Aktifkan
-                                </button>
-                              )}
-                              {canEditProperty && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingPropId(p.id);
-                                    setEditingPropName(p.name);
-                                  }}
-                                  className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
-                                  title="Ubah nama properti"
-                                >
-                                  <Icons.Edit size={15} />
-                                </button>
-                              )}
-                              {isOwner && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteProperty(p)}
-                                  className="p-2 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100"
-                                  title="Hapus properti"
-                                >
-                                  <Icons.Trash2 size={15} />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-
-              {currentProperty && isKostProperty && (
-                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-[15px] font-bold text-slate-800">
-                      Kelola Kamar Kost ({units.length})
-                    </h2>
-                    {!canEditUnits && (
-                      <span className="text-xs text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full">
-                        Baca saja
-                      </span>
-                    )}
-                  </div>
-
-                  {canEditUnits && (
-                    <form onSubmit={handleAddRoom} className="space-y-2.5">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <input
-                          required
-                          value={newUnitName}
-                          onChange={(e) => setNewUnitName(e.target.value)}
-                          placeholder="Nama kamar (mis. Kamar 02)"
-                          className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-                        />
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={newUnitRate}
-                          onChange={(e) => setNewUnitRate(formatThousandsId(e.target.value))}
-                          placeholder="Tarif / bulan"
-                          className="border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px] tabular-nums"
-                        />
-                      </div>
-                      <input
-                        type="number"
-                        min="1"
-                        max="28"
-                        value={newUnitBillingDay}
-                        onChange={(e) => setNewUnitBillingDay(e.target.value)}
-                        placeholder="Tanggal jatuh tempo (1-28)"
-                        className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3.5 py-3 text-[15px]"
-                      />
-                      <button className="w-full bg-amber-600 hover:bg-amber-700 text-white rounded-xl py-3 text-[15px] font-bold">
-                        + Tambah Kamar
-                      </button>
-                    </form>
-                  )}
-
-                  {units.length === 0 ? (
-                    <p className="text-[15px] text-slate-400">Belum ada kamar terdaftar.</p>
-                  ) : (
-                    <ul className="divide-y divide-slate-100 text-[15px]">
-                      {units.map((u) => {
-                        const isEditing = editingUnitId === u.id;
-                        return (
-                          <li key={u.id} className="py-2.5 space-y-2">
-                            {isEditing ? (
-                              <div className="space-y-2">
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                  <input
-                                    value={editUnitName}
-                                    onChange={(e) => setEditUnitName(e.target.value)}
-                                    className="border border-slate-300 rounded-xl px-3 py-2 text-[15px]"
-                                  />
-                                  <input
-                                    type="text"
-                                    inputMode="numeric"
-                                    value={editUnitRate}
-                                    onChange={(e) =>
-                                      setEditUnitRate(formatThousandsId(e.target.value))
-                                    }
-                                    className="border border-slate-300 rounded-xl px-3 py-2 text-[15px] tabular-nums"
-                                  />
-                                </div>
-                                <input
-                                  type="number"
-                                  min="1"
-                                  max="28"
-                                  value={editUnitBillingDay}
-                                  onChange={(e) => setEditUnitBillingDay(e.target.value)}
-                                  placeholder="Jatuh tempo (1-28)"
-                                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-[15px]"
-                                />
-                                <div className="flex gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSaveRoom(u.id)}
-                                    className="px-3.5 py-2 rounded-lg bg-slate-900 text-white text-[13px] font-bold"
-                                  >
-                                    Simpan
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingUnitId(null)}
-                                    className="px-3.5 py-2 rounded-lg border border-slate-200 text-slate-600 text-[13px]"
-                                  >
-                                    Batal
-                                  </button>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="flex items-center justify-between gap-2">
-                                <div>
-                                  <div className="font-bold text-slate-900">{u.name}</div>
-                                  <div className="text-[13px] text-slate-500">
-                                    {formatRupiah(u.base_rate)}/bln
-                                    {u.billing_day ? ` • Jatuh tempo tgl ${u.billing_day}` : ''}
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                  {canEditUnits && (
-                                    <button
-                                      type="button"
-                                      onClick={() => startEditRoom(u)}
-                                      className="p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
-                                      title="Edit kamar"
-                                    >
-                                      <Icons.Edit size={15} />
-                                    </button>
-                                  )}
-                                  {isOwner && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeleteRoom(u)}
-                                      className="p-2 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100"
-                                      title="Hapus kamar"
-                                    >
-                                      <Icons.Trash2 size={15} />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </div>
+            <UnitsManageTab
+              properties={properties}
+              selectedPropertyId={selectedPropertyId}
+              currentProperty={currentProperty}
+              isKostProperty={isKostProperty}
+              units={units}
+              isOwner={isOwner}
+              canEditProperty={canEditProperty}
+              canEditUnits={canEditUnits}
+              propName={propName}
+              setPropName={setPropName}
+              propType={propType}
+              setPropType={setPropType}
+              onCreateProperty={handleCreateProperty}
+              editingPropId={editingPropId}
+              setEditingPropId={setEditingPropId}
+              editingPropName={editingPropName}
+              setEditingPropName={setEditingPropName}
+              onSavePropertyName={handleSavePropertyName}
+              onTogglePropertyActive={handleTogglePropertyActive}
+              onDeleteProperty={handleDeleteProperty}
+              onSelectProperty={selectProperty}
+              onClose={() => setManageMode(null)}
+              newUnitName={newUnitName}
+              setNewUnitName={setNewUnitName}
+              newUnitRate={newUnitRate}
+              setNewUnitRate={setNewUnitRate}
+              newUnitBillingDay={newUnitBillingDay}
+              setNewUnitBillingDay={setNewUnitBillingDay}
+              onAddRoom={handleAddRoom}
+              editingUnitId={editingUnitId}
+              setEditingUnitId={setEditingUnitId}
+              editUnitName={editUnitName}
+              setEditUnitName={setEditUnitName}
+              editUnitRate={editUnitRate}
+              setEditUnitRate={setEditUnitRate}
+              editUnitBillingDay={editUnitBillingDay}
+              setEditUnitBillingDay={setEditUnitBillingDay}
+              onStartEditRoom={startEditRoom}
+              onSaveRoom={handleSaveRoom}
+              onDeleteRoom={handleDeleteRoom}
+            />
           )}
 
-          {!accountPageOpen && !isStaff && manageMode === 'team' && teamManageSectionContent}
+          {!accountPageOpen && !isStaff && manageMode === 'team' && (
+            <TeamManageTab
+              propertyName={currentProperty?.name}
+              currentUserId={session.user.id}
+              onClose={() => setManageMode(null)}
+              onCopyUuid={teamAccountBound.handleCopyUuid}
+              members={propertyMembers}
+              getMemberLabel={getMemberLabel}
+              memberUserId={teamAccountBound.memberUserId}
+              setMemberUserId={teamAccountBound.setMemberUserId}
+              memberRole={teamAccountBound.memberRole}
+              setMemberRole={teamAccountBound.handleSelectInviteRole}
+              memberCanViewLedger={teamAccountBound.memberCanViewLedger}
+              setMemberCanViewLedger={teamAccountBound.setMemberCanViewLedger}
+              memberCanManageLedger={teamAccountBound.memberCanManageLedger}
+              setMemberCanManageLedger={teamAccountBound.setMemberCanManageLedger}
+              memberCanEditRates={teamAccountBound.memberCanEditRates}
+              setMemberCanEditRates={teamAccountBound.setMemberCanEditRates}
+              savingMember={teamAccountBound.savingMember}
+              onSaveMember={teamAccountBound.handleAddOrUpdateMember}
+              onToggleMemberPermission={teamAccountBound.handleToggleMemberPermission}
+              onToggleMemberActive={teamAccountBound.handleToggleMemberActive}
+              onChangeMemberRole={teamAccountBound.handleChangeMemberRole}
+              isOwner={isOwner}
+              onRemoveMember={teamAccountBound.handleRemoveMember}
+            />
+          )}
 
           {!accountPageOpen && !currentProperty && !manageMode && (
             <div className="bg-white rounded-2xl border border-slate-200/80 p-4 text-[15px] text-slate-500 text-center">
@@ -5181,6 +2256,9 @@ export default function App() {
                   getMemberLabel={getMemberLabel}
                   onSelectTab={handleSelectTab}
                   onOpenStaffExpense={() => {
+                    if (!isCurrentPropertyActive) {
+                      return showToast('Unit ini sedang nonaktif. Transaksi baru dikunci.', 'error');
+                    }
                     setQuickModalMode('expense');
                     setShowQuickModal(true);
                   }}
@@ -5219,179 +2297,72 @@ export default function App() {
                 </div>
               )}
 
-              {activeTab === 'history' && historyTabContent}
-              {activeTab === 'schedule' && scheduleCalendarContent}
+              {activeTab === 'history' && historyTabElement}
+              {activeTab === 'schedule' && scheduleTabElement}
             </>
           )}
 
           {!accountPageOpen && currentProperty && !isStaff && !manageMode && (
             <>
               {activeTab === 'overview' && (
-                <>
-                  <div className="bg-slate-900 text-white rounded-3xl p-5 shadow-lg space-y-3.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[12px] text-slate-300 truncate">
-                          {activeCashCardData.label}
-                        </div>
-                        <div className="text-3xl font-extrabold tracking-tight mt-1 tabular-nums">
-                          {cashCardPeriod !== 'all' && activeCashCardData.net > 0 ? '+' : ''}
-                          {displayMoney(activeCashCardData.net)}
-                        </div>
-                      </div>
-                      <div className="flex items-center bg-slate-800 p-0.5 rounded-xl shrink-0">
-                        {[
-                          { id: 'month', label: 'Bln' },
-                          { id: 'ytd', label: 'YTD' },
-                          { id: 'all', label: 'All' },
-                        ].map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setCashCardPeriod(opt.id)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
-                              cashCardPeriod === opt.id
-                                ? 'bg-amber-400 text-slate-950 shadow-sm'
-                                : 'text-slate-300 hover:text-white'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="pt-3 border-t border-slate-800 grid grid-cols-2 gap-3 text-[13px]">
-                      <div>
-                        <div className="text-[11px] uppercase tracking-wider text-slate-300">
-                          Pemasukan Kas
-                        </div>
-                        <div className="text-[15px] font-bold text-emerald-400 mt-0.5 tabular-nums">
-                          ↗ {displayMoney(activeCashCardData.income)}
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-[11px] uppercase tracking-wider text-slate-300">
-                          Pengeluaran
-                        </div>
-                        <div className="text-[15px] font-bold text-rose-400 mt-0.5 tabular-nums">
-                          ↘ {displayMoney(activeCashCardData.expense)}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="text-[11px] text-slate-300/90 truncate">
-                      {activeCashCardData.compareText}
-                    </div>
-
-                    {heldDepositSummary.totalHeld > 0 && (
-                      <div className="text-[11px] text-amber-200/90 truncate">
-                        Deposit ditahan ({heldDepositSummary.count}):{' '}
-                        <strong className="tabular-nums">
-                          {displayMoney(heldDepositSummary.totalHeld)}
-                        </strong>
-                      </div>
-                    )}
-
-                    {receivablesSummary.totalPending > 0 && (
-                      <div className="pt-3 border-t border-slate-800 grid grid-cols-2 gap-2 text-[12px]">
-                        <div className="bg-slate-800/70 rounded-xl px-3 py-2">
-                          <div className="text-slate-300">
-                            Belum Lunas ({receivablesSummary.unpaidCount})
-                          </div>
-                          <div className="font-bold text-amber-300 mt-0.5 tabular-nums">
-                            {displayMoney(receivablesSummary.unpaidAmount)}
-                          </div>
-                        </div>
-                        <div className="bg-slate-800/70 rounded-xl px-3 py-2">
-                          <div className="text-slate-300">
-                            Menunggu Cair ({receivablesSummary.pendingPayoutCount})
-                          </div>
-                          <div className="font-bold text-sky-300 mt-0.5 tabular-nums">
-                            {displayMoney(receivablesSummary.pendingPayoutAmount)}
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {overdueBookings.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setGuestModalType('overdue')}
-                      className="w-full text-left bg-amber-50 hover:bg-amber-100/80 border border-amber-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 transition"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-bold text-amber-900">
-                          {overdueBookings.length} reservasi terlewat belum ditutup
-                        </div>
-                        <div className="text-[12px] text-amber-700 truncate">
-                          Tap untuk selesaikan / tinjau
-                        </div>
-                      </div>
-                      <span className="text-[12px] font-bold text-amber-900 shrink-0">
-                        Tinjau →
-                      </span>
-                    </button>
-                  )}
-
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5">
-                      <div className="text-xs text-slate-500">
-                        {isKostProperty ? 'Total Kamar' : 'Tipe Unit'}
-                      </div>
-                      <div className="text-base font-extrabold text-slate-900 mt-1 truncate">
-                        {isKostProperty ? `${units.length} kamar` : 'Full Unit'}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setGuestModalType('checked_in')}
-                      className="text-left bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 hover:border-emerald-300 active:scale-[0.99] transition"
-                    >
-                      <div className="flex items-start justify-between gap-1 text-xs text-slate-500">
-                        <span>Sedang Menginap</span>
-                        <Icons.ChevronRight size={13} className="text-slate-400 shrink-0 mt-0.5" />
-                      </div>
-                      <div className="text-xl font-extrabold text-emerald-600 mt-1">
-                        {checkedInBookings.length}{' '}
-                        <span className="text-xs font-normal text-slate-500">tamu</span>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setGuestModalType('confirmed')}
-                      className="text-left bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 hover:border-amber-300 active:scale-[0.99] transition"
-                    >
-                      <div className="flex items-start justify-between gap-1 text-xs text-slate-500">
-                        <span>Akan Datang</span>
-                        <Icons.ChevronRight size={13} className="text-slate-400 shrink-0 mt-0.5" />
-                      </div>
-                      <div className="text-xl font-extrabold text-amber-600 mt-1">
-                        {upcomingBookings.length}{' '}
-                        <span className="text-xs font-normal text-slate-500">tamu</span>
-                      </div>
-                    </button>
-                  </div>
-
-                  {revenueChartCard}
-                  {recentLedgerCard}
-                </>
+                <OverviewTab
+                  cashCardPeriod={cashCardPeriod}
+                  setCashCardPeriod={setCashCardPeriod}
+                  activeCashCardData={activeCashCardData}
+                  heldDepositSummary={heldDepositSummary}
+                  receivablesSummary={receivablesSummary}
+                  overdueBookings={overdueBookings}
+                  onOpenGuestModal={setGuestModalType}
+                  isKostProperty={isKostProperty}
+                  unitsCount={units.length}
+                  checkedInCount={checkedInBookings.length}
+                  upcomingCount={upcomingBookings.length}
+                  earningContainerRef={earningContainerRef}
+                  earningTrackRef={earningTrackRef}
+                  earningSwipeRef={earningSwipeRef}
+                  onEarningTouchStart={handleEarningTouchStart}
+                  onEarningTouchMove={handleEarningTouchMove}
+                  onEarningTouchEnd={handleEarningTouchEnd}
+                  onCommitEarningStep={commitEarningStep}
+                  activeEarningSummary={activeEarningSummary}
+                  onClearSelectedRevenueMonth={() => setSelectedRevenueMonthKey(null)}
+                  revenueChartOffset={revenueChartOffset}
+                  selectedRevenueMonthKey={selectedRevenueMonthKey}
+                  onResetRevenueChart={() => {
+                    setRevenueChartOffset(0);
+                    setSelectedRevenueMonthKey(null);
+                  }}
+                  revenueChartData={revenueChartData}
+                  activeChartMonthKey={activeChartMonthKey}
+                  onToggleRevenueMonthKey={(key) =>
+                    setSelectedRevenueMonthKey((prev) => (prev === key ? null : key))
+                  }
+                  activeChartMonthLabel={activeChartMonthLabel}
+                  groupedRecentByCategory={groupedRecentByCategory}
+                  onSelectTab={handleSelectTab}
+                  getMemberLabel={getMemberLabel}
+                  hideAmounts={hideAmounts}
+                  displayMoney={displayMoney}
+                />
               )}
 
-              {activeTab === 'history' && historyTabContent}
-              {activeTab === 'schedule' && scheduleCalendarContent}
+              {activeTab === 'history' && historyTabElement}
+              {activeTab === 'schedule' && scheduleTabElement}
 
               {activeTab === 'budget' && (
                 <BudgetTab
                   canManageBudget={canManageBudget}
+                  isPropertyFrozen={isPropertyFrozen}
                   isOffline={isOffline}
                   displayMoney={displayMoney}
                   staffTopUpSummary={staffTopUpSummary}
-                  showTopUpForm={showTopUpForm}
-                  setShowTopUpForm={setShowTopUpForm}
+                  showTopUpForm={isCurrentPropertyActive && showTopUpForm}
+                  setShowTopUpForm={(val) => {
+                    if (val && !isCurrentPropertyActive) {
+                      return showToast('Unit ini sedang nonaktif. Top-up baru dikunci.', 'error');
+                    }
+                    setShowTopUpForm(val);
+                  }}
                   payableTeamMembers={payableTeamMembers}
                   getMemberLabel={getMemberLabel}
                   topUpForm={topUpForm}
@@ -5441,8 +2412,18 @@ export default function App() {
                 <button
                   type="button"
                   onClick={openQuickActionModal}
-                  title={isStaff ? 'Catat Pengeluaran' : 'Aksi Cepat'}
-                  className="w-14 h-14 rounded-full bg-slate-900 hover:bg-slate-800 text-white shadow-lg flex items-center justify-center border-4 border-slate-50 active:scale-95 transition-transform shrink-0"
+                  title={
+                    !isCurrentPropertyActive
+                      ? 'Unit nonaktif — transaksi baru dikunci'
+                      : isStaff
+                        ? 'Catat Pengeluaran'
+                        : 'Aksi Cepat'
+                  }
+                  className={`w-14 h-14 rounded-full text-white shadow-lg flex items-center justify-center border-4 border-slate-50 active:scale-95 transition-transform shrink-0 ${
+                    isCurrentPropertyActive
+                      ? 'bg-slate-900 hover:bg-slate-800'
+                      : 'bg-slate-400 cursor-not-allowed'
+                  }`}
                 >
                   <Icons.Plus size={24} />
                 </button>
@@ -5475,256 +2456,32 @@ export default function App() {
           </nav>
         )}
 
-        {checkoutDepositBooking && (
-          <div
-            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-3"
-            onClick={() => setCheckoutDepositBooking(null)}
-          >
-            <form
-              onSubmit={handleConfirmCheckoutDeposit}
-              className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 p-4 space-y-3.5 safe-bottom"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-[15px] font-bold text-slate-900">
-                    Check-Out & Deposit
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    {checkoutDepositBooking.guest_name} • Deposit ditahan{' '}
-                    {formatRupiah(checkoutDepAmt)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCheckoutDepositBooking(null)}
-                  className="p-2 rounded-xl text-slate-500 hover:bg-slate-100"
-                >
-                  <Icons.X size={18} />
-                </button>
-              </div>
+        <CheckoutDepositModal
+          booking={isCurrentPropertyActive ? checkoutDepositBooking : null}
+          onClose={() => setCheckoutDepositBooking(null)}
+          onSubmit={bookingsMgr.handleConfirmCheckoutDeposit}
+          saving={bookingsMgr.savingCheckoutDeposit}
+        />
 
-              <div className="space-y-2 text-[13px]">
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200">
-                  <input
-                    type="radio"
-                    name="depositAction"
-                    checked={checkoutDepositForm.action === 'full_refund'}
-                    onChange={() =>
-                      setCheckoutDepositForm((prev) => ({
-                        ...prev,
-                        action: 'full_refund',
-                        deductionAmount: '',
-                        refundAmount: formatThousandsId(checkoutDepAmt),
-                      }))
-                    }
-                  />
-                  <span>Kembalikan deposit penuh ({formatRupiah(checkoutDepAmt)})</span>
-                </label>
-
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200">
-                  <input
-                    type="radio"
-                    name="depositAction"
-                    checked={checkoutDepositForm.action === 'partial_refund'}
-                    onChange={() => {
-                      const ded = parseDigitsToNumber(checkoutDepositForm.deductionAmount);
-                      const safeDed = Math.min(ded, checkoutDepAmt);
-                      setCheckoutDepositForm((prev) => ({
-                        ...prev,
-                        action: 'partial_refund',
-                        deductionAmount: safeDed > 0 ? formatThousandsId(safeDed) : '',
-                        refundAmount: formatThousandsId(Math.max(0, checkoutDepAmt - safeDed)),
-                      }));
-                    }}
-                  />
-                  <span>Potong sebagian (kerusakan / tagihan) & refund sisa</span>
-                </label>
-
-                <label className="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200">
-                  <input
-                    type="radio"
-                    name="depositAction"
-                    checked={checkoutDepositForm.action === 'forfeit'}
-                    onChange={() =>
-                      setCheckoutDepositForm((prev) => ({
-                        ...prev,
-                        action: 'forfeit',
-                        deductionAmount: '',
-                        refundAmount: '0',
-                      }))
-                    }
-                  />
-                  <span>Deposit hangus (forfeited)</span>
-                </label>
-              </div>
-
-              {checkoutDepositForm.action === 'partial_refund' && (
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-500">
-                        Potongan (expense)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        placeholder="0"
-                        value={checkoutDepositForm.deductionAmount}
-                        onChange={(e) => {
-                          const rawDed = parseDigitsToNumber(e.target.value);
-                          const clampedDed = Math.min(rawDed, checkoutDepAmt);
-                          const autoRefund = Math.max(0, checkoutDepAmt - clampedDed);
-                          setCheckoutDepositForm((prev) => ({
-                            ...prev,
-                            deductionAmount: clampedDed > 0 ? formatThousandsId(clampedDed) : '',
-                            refundAmount: formatThousandsId(autoRefund),
-                          }));
-                        }}
-                        className="w-full border border-slate-200 bg-white rounded-xl px-3 py-2 text-[14px] tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-500">
-                        Refund ke tamu (otomatis)
-                      </label>
-                      <input
-                        type="text"
-                        readOnly
-                        tabIndex={-1}
-                        value={formatThousandsId(checkoutAutoRefundAmt)}
-                        className="w-full border border-slate-200 bg-slate-100 text-slate-600 rounded-xl px-3 py-2 text-[14px] tabular-nums cursor-not-allowed"
-                      />
-                    </div>
-                  </div>
-                  <select
-                    value={checkoutDepositForm.deductionCategory}
-                    onChange={(e) =>
-                      setCheckoutDepositForm((prev) => ({
-                        ...prev,
-                        deductionCategory: e.target.value,
-                      }))
-                    }
-                    className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3 py-2 text-[14px]"
-                  >
-                    <option value="maintenance">Maintenance / Perbaikan</option>
-                    <option value="cleaning">Cleaning</option>
-                    <option value="lainnya">Lainnya</option>
-                  </select>
-                </div>
-              )}
-
-              <input
-                value={checkoutDepositForm.notes}
-                onChange={(e) =>
-                  setCheckoutDepositForm((prev) => ({ ...prev, notes: e.target.value }))
-                }
-                placeholder="Catatan (opsional)"
-                className="w-full border border-slate-200 bg-slate-50 rounded-xl px-3 py-2.5 text-[14px]"
-              />
-
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setCheckoutDepositBooking(null)}
-                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-[14px] font-bold text-slate-700"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingCheckoutDeposit}
-                  className="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-[14px] font-bold disabled:opacity-60"
-                >
-                  {savingCheckoutDeposit ? 'Menyimpan...' : 'Simpan Check-Out'}
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {guestModalType && (
-          <div
-            className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-3"
-            onClick={() => setGuestModalType(null)}
-          >
-            <div
-              className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 max-h-[75dvh] flex flex-col overflow-hidden safe-bottom"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-[15px] font-bold text-slate-900">
-                    {guestModalType === 'checked_in'
-                      ? 'Sedang Menginap'
-                      : guestModalType === 'confirmed'
-                        ? 'Akan Datang'
-                        : 'Reservasi Terlewat'}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    {currentProperty?.name} • {modalBookings.length} tamu
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setGuestModalType(null)}
-                  className="p-2 rounded-xl text-slate-500 hover:bg-slate-100"
-                >
-                  <Icons.X size={18} />
-                </button>
-              </div>
-
-              <div className="p-4 overflow-y-auto flex-1">
-                {modalBookings.length === 0 ? (
-                  <p className="text-[14px] text-slate-400 text-center py-6">
-                    {guestModalType === 'checked_in'
-                      ? 'Belum ada tamu yang sedang menginap.'
-                      : guestModalType === 'confirmed'
-                        ? 'Belum ada reservasi yang akan datang.'
-                        : 'Tidak ada reservasi terlewat yang belum ditutup.'}
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-slate-100 text-[14px]">
-                    {modalBookings.map((b) =>
-                      renderBookingRow(b, true, guestModalType === 'overdue')
-                    )}
-                  </ul>
-                )}
-              </div>
-
-              <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
-                <button
-                  type="button"
-                  onClick={() => setGuestModalType(null)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-[13px] font-bold text-slate-700"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGuestModalType(null);
-                    handleSelectTab('schedule');
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-slate-900 text-white text-[13px] font-bold"
-                >
-                  Buka Jadwal Lengkap
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        <GuestListModal
+          guestModalType={guestModalType}
+          propertyName={currentProperty?.name || ''}
+          bookings={modalBookings}
+          renderBookingRow={renderBookingRow}
+          onClose={() => setGuestModalType(null)}
+          onOpenSchedule={() => handleSelectTab('schedule')}
+        />
 
         <BookingPaymentModal
-          booking={payingBooking}
+          booking={isCurrentPropertyActive ? payingBooking : null}
           onClose={() => setPayingBooking(null)}
           payments={payingSummary.list}
           totalPaid={payingSummary.paidRent}
           remaining={payingSummary.remaining}
           form={paymentForm}
           setForm={setPaymentForm}
-          onSubmit={handleSaveBookingPayment}
-          saving={savingPayment}
+          onSubmit={bookingsMgr.handleSaveBookingPayment}
+          saving={bookingsMgr.savingPayment}
         />
 
         <AirbnbDateRangePicker
@@ -5763,12 +2520,13 @@ export default function App() {
             setDatePickerTarget('edit');
             setDatePickerOpen(true);
           }}
-          onSubmit={handleSaveEditedBooking}
-          saving={savingBooking}
+          onSubmit={bookingsMgr.handleSaveEditedBooking}
+          saving={bookingsMgr.savingBooking}
         />
 
         <LedgerEntryEditModal
           entry={editingEntry}
+          isPropertyFrozen={isPropertyFrozen}
           onClose={() => setEditingEntry(null)}
           form={editEntryForm}
           setForm={setEditEntryForm}
@@ -5777,7 +2535,7 @@ export default function App() {
         />
 
         <QuickActionModal
-          open={showQuickModal && Boolean(currentProperty)}
+          open={showQuickModal && Boolean(currentProperty) && isCurrentPropertyActive}
           onClose={() => setShowQuickModal(false)}
           isStaff={isStaff}
           isOwner={isOwner}
@@ -5794,8 +2552,8 @@ export default function App() {
           }}
           bookingForm={bookingForm}
           setBookingForm={setBookingForm}
-          onSubmitBooking={handleCreateBooking}
-          savingBooking={savingNewBooking}
+          onSubmitBooking={bookingsMgr.handleCreateBooking}
+          savingBooking={bookingsMgr.savingNewBooking}
           isOffline={isOffline}
           staffExpForm={staffExpForm}
           setStaffExpForm={setStaffExpForm}

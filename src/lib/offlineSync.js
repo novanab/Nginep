@@ -1,3 +1,5 @@
+import { FROZEN_PROPERTY_MESSAGE, isFrozenPropertyError } from './supabaseErrors';
+
 const DB_NAME = 'nginep_offline_db';
 const DB_VERSION = 1;
 const STORE_LEDGER_CACHE = 'ledger_cache';
@@ -252,7 +254,6 @@ export async function flushLedgerQueue(supabaseClient) {
       tx.objectStore(STORE_SYNC_QUEUE).delete(item.queue_id);
       tx.objectStore(STORE_LEDGER_CACHE).delete(`local_${item.client_mutation_id}`);
       if (data) {
-        tx.objectStore(STORE_SYNC_QUEUE);
         tx.objectStore(STORE_LEDGER_CACHE).put({
           ...data,
           _sync_status: 'synced',
@@ -268,13 +269,17 @@ export async function flushLedgerQueue(supabaseClient) {
         msg.includes('networkerror') ||
         msg.includes('load failed') ||
         msg.includes('offline');
+      const isFrozen = isFrozenPropertyError(err);
+      const nextError = isFrozen
+        ? FROZEN_PROPERTY_MESSAGE
+        : err?.message || String(err);
 
       const db = await openDb();
       const tx = db.transaction([STORE_SYNC_QUEUE], 'readwrite');
       tx.objectStore(STORE_SYNC_QUEUE).put({
         ...item,
         retries: (item.retries || 0) + 1,
-        last_error: err?.message || String(err),
+        last_error: nextError,
         status: isNetwork ? 'pending' : 'conflict',
       });
       await txDone(tx);
